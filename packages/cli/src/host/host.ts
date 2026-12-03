@@ -203,12 +203,16 @@ function loadConfig(): Promise<Config> {
   return configLoad
 }
 
-// The nearest ancestor holding the kalup package.json: the package root both from dist/ and when installed.
+// The nearest ancestor holding the kalup package.json: the package root both from dist/ and when installed. It is found
+// by its oclif bin, not its name, so a build published under another package name still finds its own root.
 function packageRoot(): string {
   let dir = dirname(fileURLToPath(import.meta.url))
   while (dirname(dir) !== dir) {
     const file = join(dir, 'package.json')
-    if (existsSync(file) && (JSON.parse(readFileSync(file, 'utf8')) as { name?: string }).name === bin) {
+    if (
+      existsSync(file) &&
+      (JSON.parse(readFileSync(file, 'utf8')) as { oclif?: { bin?: string } }).oclif?.bin === bin
+    ) {
       return dir
     }
     dir = dirname(dir)

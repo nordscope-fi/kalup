@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bin, disclaimer } from '@kalup/engine'
@@ -536,4 +537,20 @@ test('the built executable prints the version, the help, and sets its exit statu
   expect(bad.stderr).toBe('')
   expect(JSON.parse(bad.stdout).issues[0].code).toBe('E_USAGE')
   expect(spawn('validate').status).toBe(0)
+})
+
+test('the built executable finds its package by the oclif bin, so it runs when published under another name', () => {
+  const pkg = fileURLToPath(new URL('../../', import.meta.url))
+  const root = mkdtempSync(join(tmpdir(), 'kalup-cli-renamed-'))
+  cpSync(join(pkg, 'dist'), join(root, 'dist'), { recursive: true })
+  const manifest = JSON.parse(readFileSync(join(pkg, 'package.json'), 'utf8')) as { name: string }
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ ...manifest, name: '@acme/kalup-cli' }))
+  symlinkSync(join(pkg, 'node_modules'), join(root, 'node_modules'), 'dir')
+  const out = spawnSync(process.execPath, [join(root, 'dist', 'index.mjs'), '--version'], {
+    cwd: project('valid'),
+    encoding: 'utf8',
+  })
+  expect(out.stderr).toBe('')
+  expect(out.status).toBe(0)
+  expect(out.stdout).toBe(versionText())
 })
