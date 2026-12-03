@@ -21,6 +21,7 @@ export default defineConfig({
     },
   },
   targets: {
+    // The test portal.
     sandbox: {
       portalId: 1111111,
       mode: 'addon',
@@ -34,6 +35,7 @@ export default defineConfig({
         companies: { mode: 'takeover' },
       },
       overrides: {
+        // Soil is not tracked on the test portal.
         'property:companies/soil_type': {
           skip: true,
           name: 'orch_soil_type',

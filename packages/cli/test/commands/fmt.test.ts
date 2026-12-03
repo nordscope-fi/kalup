@@ -292,3 +292,21 @@ test('no kalup.config.ts exits 1', async () => {
   expect(out.exitCode).toBe(1)
   expect(out.stderr).toContain('E_NO_CONFIG')
 })
+
+test('fmt keeps a comment above a target and above an override entry', async () => {
+  const dir = copy('valid')
+  const commented = text(dir, 'kalup.config.ts')
+    .replace('    sandbox: {\n', '    // The demo portal.\n    sandbox: {\n')
+    .replace(
+      "      credentials: { read: { env: 'HUBSPOT_SANDBOX_KEY' } },\n",
+      "      credentials: { read: { env: 'HUBSPOT_SANDBOX_KEY' } },\n      overrides: {\n        // The sandbox shows a shorter label.\n        'property:companies/plot_count': { definition: { label: 'Plots' } },\n      },\n",
+    )
+  writeFileSync(
+    join(dir, 'kalup.config.ts'),
+    commented.replace(/^ +/gm, (indent) => indent + indent),
+  )
+  const out = await cli(dir, 'fmt')
+  expect(out.stderr).toBe('')
+  expect(out.exitCode).toBe(0)
+  expect(text(dir, 'kalup.config.ts')).toBe(commented)
+})

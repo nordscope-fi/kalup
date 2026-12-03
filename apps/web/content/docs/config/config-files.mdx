@@ -84,7 +84,7 @@ The reader accepts this and nothing else. Anything outside it is [`E_NOT_DATA`](
 - **Type lines.** `export type <Name>Data = InferProperties<typeof <Name>.properties> & { id: string }`, at most once per export.
 - **Values.** Inside a call: object literals, arrays, strings, numbers, booleans, and builder calls followed by chains.
 - **The `p.json` validator.** The second argument of `p.json` is kept as opaque source text.
-- **Comments.** A comment block before the imports is the file header and stays at the top. A comment on the line above a property, a group, a stage or an export stays with it. A comment anywhere else is `E_NOT_DATA` with the fix "move this comment above the entry it describes".
+- **Comments.** A comment block before the imports is the file header and stays at the top. A comment on the line above a property, a group, a stage or an export stays with it, and so does one above a target or an override entry in `kalup.config.ts`. A comment anywhere else is `E_NOT_DATA` with the fix "move this comment above the entry it describes".
 - **Syntax.** Object keys as identifiers or quoted strings. Either quote style, trailing commas, semicolons and any whitespace are accepted on read.
 
 These are all `E_NOT_DATA`:

@@ -401,3 +401,48 @@ test('allowDestroy is written after drift and before credentials', () => {
     "    sandbox: {\n      portalId: 4141414,\n      drift: 'overwrite',\n      allowDestroy: true,\n      credentials:",
   )
 })
+
+test('comments above a target and an override are written back in place, and the file passes biome', () => {
+  const text = [
+    '// The pull scope.',
+    '',
+    "import { defineConfig } from '@kalup/core'",
+    '',
+    'export default defineConfig({',
+    '  targets: {',
+    '    // The Starter portal skips the Pro fields.',
+    '    starter: {',
+    '      portalId: 1,',
+    '      overrides: {',
+    '        // Pro only.',
+    '        //',
+    '        // Sales asked for it.',
+    "        'property:companies/score': { skip: true },",
+    "        'property:companies/tier': { skip: true },",
+    '      },',
+    '    },',
+    '    pro: {',
+    '      portalId: 2,',
+    '    },',
+    '  },',
+    '})',
+    '',
+  ].join('\n')
+  const r = read(text, 'kalup.config.ts')
+  expect(r.kind === 'config' && r.data.comments).toEqual({
+    'targets.starter': ['The Starter portal skips the Pro fields.'],
+    'targets.starter.overrides.property:companies/score': ['Pro only.', '', 'Sales asked for it.'],
+  })
+  expect(rewrite(r)).toBe(text)
+  expect(biome('kalup.config.ts', text)).toBe('')
+})
+
+test('a comment whose target or override is gone is dropped on write', () => {
+  const data: ConfigFile = {
+    imports: [],
+    objects: {},
+    targets: { pro: { portalId: 2 } },
+    comments: { 'targets.starter': ['gone'], 'targets.pro.overrides.property:a/b': ['gone too'] },
+  }
+  expect(write('config', data)).not.toContain('gone')
+})

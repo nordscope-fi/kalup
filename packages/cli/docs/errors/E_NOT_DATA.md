@@ -8,7 +8,7 @@ Kalup parses config as data and never runs it. Identifiers, spreads, template st
 
 ## Fix
 
-Follow the fix. To keep a note, put a `//` comment on its own line above the property, group or export.
+Follow the fix. To keep a note, put a `//` comment on its own line above the property, group or export, or in `kalup.config.ts` above a target or an override entry.
 
 ## Example
 

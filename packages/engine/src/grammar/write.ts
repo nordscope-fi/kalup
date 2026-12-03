@@ -399,7 +399,8 @@ function override(o: Override): Record<string, unknown> {
   return out
 }
 
-function target(t: Target): string[] {
+// `notes` holds the comments above the overrides of this target, by address.
+function target(t: Target, notes: (address: string) => string[]): string[] {
   const out: string[] = []
   for (const [k, v] of Object.entries(pick(t, targetKeys))) {
     const overrides = k === 'overrides' ? Object.entries(v as Record<string, Override>) : []
@@ -407,7 +408,7 @@ function target(t: Target): string[] {
     if (overrides.length) {
       out.push('      overrides: {')
       for (const [address, o] of overrides) {
-        out.push(...wrap(`${key(address)}: `, override(o), ',', '        '))
+        out.push(...comment(notes(address), '        '), ...wrap(`${key(address)}: `, override(o), ',', '        '))
       }
       out.push('      },')
     } else if (objects.length) {
@@ -437,7 +438,17 @@ function writeConfigFile(c: ConfigFile): string {
       return section(k, c.objects, (name, v) => wrap(`${key(name)}: `, pick(v, scopeKeys), ',', '    '))
     }
     if (k === 'targets') {
-      return section(k, c.targets, (name, t) => block(`    ${key(name)}: `, target(t), '    ', ','))
+      const notes = (path: string) =>
+        (c.comments && Object.hasOwn(c.comments, path) ? c.comments[path] : undefined) ?? []
+      return section(k, c.targets, (name, t) => [
+        ...comment(notes(`targets.${name}`), '    '),
+        ...block(
+          `    ${key(name)}: `,
+          target(t, (address) => notes(`targets.${name}.overrides.${address}`)),
+          '    ',
+          ',',
+        ),
+      ])
     }
     return c[k] === undefined ? [] : wrap(`${k}: `, c[k], ',', '  ')
   })

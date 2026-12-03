@@ -47,7 +47,22 @@ export default defineConfig({
 - `objects` is the pull scope: which objects, and which of their properties, the files hold. `exclude` keeps an integration's `zi_` properties out.
 - `targets` lists the portals this project works with. A target is a named portal, never an environment. Here the sandbox allows deletes and a larger `--yes`; production takes config's side of values it never agreed on, and writes with a key only CI holds.
 
-A comment inside `defineConfig` is `E_NOT_DATA`. Only a comment block above the imports is allowed in this file.
+A comment block above the imports is the file header. Inside `defineConfig`, a `//` comment on its own line is allowed above a target and above an override entry, and `kalup fmt` keeps it there:
+
+```ts
+targets: {
+  // The Starter portal has no Pro fields.
+  starter: {
+    portalId: 12345678,
+    overrides: {
+      // Pro only: Starter cannot hold a calculated property.
+      'property:companies/harvest_score': { skip: true },
+    },
+  },
+},
+```
+
+Any other comment inside `defineConfig` is `E_NOT_DATA`.
 
 `init` writes a smaller version of this file with one target and no `defaultTarget`. See [kalup init](/docs/commands/init).
 

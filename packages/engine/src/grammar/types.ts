@@ -134,6 +134,12 @@ export interface ObjectFile {
 
 /** kalup.config.ts as the reader returns it: what defineConfig takes, plus the header and imports the reader owns. */
 export interface ConfigFile extends Omit<KalupConfig, 'objects' | 'targets'> {
+  /**
+   * The `//` lines above a target or an override entry, by config path: `targets.<target>` or
+   * `targets.<target>.overrides.<address>`. Re-emitted above the entry; a path no entry has any more is dropped. Absent
+   * when the file has none.
+   */
+  comments?: Record<string, string[]>
   /** The comment block before the imports, re-emitted at the top of the file. Absent when the file has none. */
   header?: string[]
   imports: string[]

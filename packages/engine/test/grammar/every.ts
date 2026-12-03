@@ -115,6 +115,10 @@ export const everyConfig = {
   header: ['Every config field, at every level it is allowed.'],
   imports: [],
   ...config,
+  comments: {
+    'targets.sandbox': ['The test portal.'],
+    'targets.sandbox.overrides.property:companies/soil_type': ['Soil is not tracked on the test portal.'],
+  },
 } satisfies Required<ConfigFile>
 
 const tombstone = { action: 'destroy', reason: 'Replaced by soil_type' } satisfies Required<Tombstone>

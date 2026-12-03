@@ -712,3 +712,66 @@ test.each([
 ])('E_SETTING_VALUE with the nearest allowed value: %s', (field, message, fix) => {
   expect(issue(config(field), 'kalup.config.ts')).toMatchObject({ code: 'E_SETTING_VALUE', line: 3, message, fix })
 })
+
+test('a comment above a target or an override entry is attached to it by config path', () => {
+  const r = read(
+    config(
+      [
+        '  targets: {',
+        '    // The demo portal.',
+        '    // Shared with sales.',
+        '    sandbox: {',
+        '      portalId: 1,',
+        '      overrides: {',
+        '        // Starter has no Pro fields.',
+        "        'property:companies/score': { skip: true },",
+        "        'property:companies/tier': { skip: true },",
+        '      },',
+        '    },',
+        '    prod: { portalId: 2 },',
+        '  },',
+      ].join('\n'),
+    ),
+    'kalup.config.ts',
+  )
+  expect(r.kind === 'config' && r.data.comments).toEqual({
+    'targets.sandbox': ['The demo portal.', 'Shared with sales.'],
+    'targets.sandbox.overrides.property:companies/score': ['Starter has no Pro fields.'],
+  })
+  expect(r.kind === 'config' && r.data.targets.sandbox).toEqual({
+    portalId: 1,
+    overrides: { 'property:companies/score': { skip: true }, 'property:companies/tier': { skip: true } },
+  })
+})
+
+test('a config file without entry comments has no comments field', () => {
+  expect(read(config('  targets: { qa: { portalId: 1 } },'), 'kalup.config.ts').data).not.toHaveProperty('comments')
+})
+
+// The line of the `// why` comment, counted the way config() lays the file out.
+const whyLine = (fields: string) =>
+  config(fields)
+    .split('\n')
+    .findIndex((l) => l.includes('// why')) + 1
+
+test.each([
+  ['above a top-level key', "  // why\n  name: 'n',"],
+  ['above an object scope', '  objects: {\n    // why\n    companies: {},\n  },'],
+  ['above a target field', '  targets: {\n    sandbox: {\n      // why\n      portalId: 1,\n    },\n  },'],
+  ['after the last target', '  targets: {\n    sandbox: { portalId: 1 },\n    // why\n  },'],
+  ['trailing a target', '  targets: {\n    sandbox: { portalId: 1 }, // why\n  },'],
+  [
+    'after the last override',
+    "  targets: {\n    s: {\n      portalId: 1,\n      overrides: {\n        'property:a/b': { skip: true },\n        // why\n      },\n    },\n  },",
+  ],
+  [
+    'inside an override',
+    "  targets: {\n    s: {\n      portalId: 1,\n      overrides: {\n        'property:a/b': {\n          // why\n          skip: true,\n        },\n      },\n    },\n  },",
+  ],
+])('a loose comment in kalup.config.ts is still E_NOT_DATA: %s', (_name, fields) => {
+  expect(issue(config(fields), 'kalup.config.ts')).toMatchObject({
+    code: 'E_NOT_DATA',
+    line: whyLine(fields),
+    message: 'this comment is not attached to an entry',
+  })
+})

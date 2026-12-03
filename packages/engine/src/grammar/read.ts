@@ -28,6 +28,8 @@ interface S {
   file: string
   i: number
   lines: Record<string, number>
+  /** The comments above a kalup.config.ts entry that may carry them, by config path. */
+  notes: Record<string, string[]>
   text: string
   toks: Token[]
 }
@@ -61,7 +63,7 @@ const typeLineFix = 'write `export type <Name>Data = InferProperties<typeof <Nam
 export function read(text: string, file: string, kind?: ReadResult['kind']): ReadResult {
   const bom = text.charCodeAt(0) === 0xfe_ff ? text.slice(1) : text
   const src = bom.replace(/\r\n?/g, '\n')
-  const s: S = { file, text: src, toks: tokenize(src, file), i: 0, lines: {} }
+  const s: S = { file, text: src, toks: tokenize(src, file), i: 0, lines: {}, notes: {} }
   const header = parseHeader(s)
   const imports = parseImports(s)
   const top = header.length ? { header } : {}
@@ -365,6 +367,21 @@ function map<T>(item: Parse<T>): Parse<Record<string, T>> {
   }
 }
 
+// A map whose entries may each carry the comment lines above them, kept by config path: a target or an override in
+// kalup.config.ts.
+function notedMap<T>(item: Parse<T>): Parse<Record<string, T>> {
+  return (s, path) => {
+    const out: Record<string, T> = {}
+    entries(s, path, true, (key, _tok, cs) => {
+      if (cs.length) {
+        own(s.notes, join(path, key), texts(cs))
+      }
+      own(out, key, item(s, join(path, key)))
+    })
+    return out
+  }
+}
+
 // defineProperty, not assignment: assigning a key such as '__proto__' would replace the prototype instead of adding it.
 function own<T>(record: Record<string, T>, key: string, value: T): void {
   Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true })
@@ -585,7 +602,7 @@ const config: Parse<Partial<ConfigFile>> = shape(
         misplaced(),
       ),
     ),
-    targets: map(
+    targets: notedMap(
       shape(
         {
           portalId: num,
@@ -597,7 +614,7 @@ const config: Parse<Partial<ConfigFile>> = shape(
           yesLimit,
           credentials: shape({ read: env, write: env }, ['read']),
           objects: map(shape({ mode }, [], misplaced())),
-          overrides: map(override),
+          overrides: notedMap(override),
         },
         [],
         misplaced(),
@@ -939,7 +956,8 @@ function parseConfig(s: S, imports: string[]): ConfigFile {
       'kalup.config.ts holds one export default defineConfig({...}) and nothing else',
     )
   }
-  return { imports, ...c, objects: c.objects ?? {}, targets: c.targets ?? {} }
+  const comments = Object.keys(s.notes).length ? { comments: s.notes } : {}
+  return { imports, ...c, objects: c.objects ?? {}, targets: c.targets ?? {}, ...comments }
 }
 
 function parseRemoved(s: S, imports: string[]): RemovedFile {

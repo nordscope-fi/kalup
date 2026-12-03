@@ -791,7 +791,9 @@ export const issues = {
     when: [
       "Kalup parses config as data and never runs it. Identifiers, spreads, template strings, calls other than the builders, a comment that is not on its own line above an entry, an unknown field, a value of the wrong type, a `credentials` `env` that is not an environment variable name (the value is never quoted back, in case it is the key itself), and a missing required field (a custom object's `labels` or `primaryDisplayProperty`, a group's `label`, an option's `value` or `label`, `credentials.read`) are all this code. The message and the fix say which. [config.md](../config.md#the-grammar) lists the grammar.",
     ],
-    fix: ['Follow the fix. To keep a note, put a `//` comment on its own line above the property, group or export.'],
+    fix: [
+      'Follow the fix. To keep a note, put a `//` comment on its own line above the property, group or export, or in `kalup.config.ts` above a target or an override entry.',
+    ],
     example: {
       config: ["plotCount: p.number('plot_count'), // counted by hand"],
       output: [
