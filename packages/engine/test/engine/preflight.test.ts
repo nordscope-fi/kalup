@@ -402,3 +402,120 @@ test('label creates past the room of the fuller direction of their pair warn and
   expect(full).toMatchObject({ blocked: {}, issues: [{ code: 'W_LIMIT_HEADROOM' }] })
   expect(headroom([], creates, harvest, 'sandbox')).toEqual({ blocked: {}, issues: [] })
 })
+
+test('under headroom block the creates past the room are blocked in address order, the rest planned', () => {
+  const creates = ['property:companies/c', 'property:companies/a', 'property:companies/b', 'object:press_run']
+  const result = headroom(
+    [read('custom-object-types', 10, 9), read('custom-properties', 1000, 998)],
+    [...creates, 'object:harvest'],
+    {},
+    'sandbox',
+    'block',
+  )
+  expect(Object.keys(result.blocked).sort()).toEqual(['object:press_run', 'property:companies/c'])
+  expect(result.blocked['property:companies/c']).toEqual({
+    reason: 'limit',
+    detail:
+      'HubSpot reports a limit of 1000 custom properties, with 998 in use: room for 2 more, which the creates before it in address order take',
+    fix: "leave it out on this target: add { 'property:companies/c': { skip: true } } under targets.sandbox.overrides",
+  })
+  expect(result.issues).toEqual([])
+  // The same creates in any order block the same address.
+  const again = headroom([read('custom-properties', 1000, 998)], [...creates].reverse(), {}, 'sandbox', 'block')
+  expect(Object.keys(again.blocked)).toEqual(['property:companies/c'])
+})
+
+test('under headroom block an object entry blocks past its own room after the overall limit', () => {
+  const result = headroom(
+    [read('custom-properties', 1000, 10, { byObjectType: [{ objectTypeId: '2-4242001', limit: 500, usage: 499 }] })],
+    ['property:harvest/b', 'property:harvest/a', 'property:companies/z'],
+    harvest,
+    'sandbox',
+    'block',
+  )
+  expect(Object.keys(result.blocked)).toEqual(['property:harvest/b'])
+  expect(result.blocked['property:harvest/b']?.detail).toContain('custom properties on harvest')
+})
+
+test('under headroom block label creates past the room of their pair are blocked, even at no room', () => {
+  const creates = ['association:companies/harvest/seller', 'association:companies/harvest/broker']
+  const result = headroom(
+    [read('association-labels/harvest/companies', 50, 49)],
+    creates,
+    { ...harvest, companies: '0-2' },
+    'sandbox',
+    'block',
+  )
+  expect(Object.keys(result.blocked)).toEqual(['association:companies/harvest/seller'])
+  expect(result.issues).toEqual([])
+  const full = headroom([read('association-labels/harvest/companies', 50, 50)], creates, harvest, 'sandbox', 'block')
+  expect(Object.keys(full.blocked).sort()).toEqual(creates.slice().sort())
+})
+
+test('a pipelines answer without the custom object figures keeps the deal and ticket figures', async () => {
+  const body = {
+    hubspotDefinedObjectTypes: [
+      { objectTypeId: '0-3', limit: 100, usage: 100 },
+      { objectTypeId: '0-5', limit: 100, usage: 4 },
+    ],
+  }
+  const { http: client } = http(jsonResponse(200, body, rate))
+  const result = await preflight(client, {
+    objectTypes: false,
+    properties: false,
+    pipelines: true,
+    objectTypeIds: { deals: '0-3', tickets: '0-5', harvest: '2-4242001' },
+  })
+  expect(result.limits).toEqual([
+    {
+      key: 'pipelines',
+      status: 'read',
+      byObjectType: [
+        { objectTypeId: '0-3', limit: 100, usage: 100 },
+        { objectTypeId: '0-5', limit: 100, usage: 4 },
+      ],
+    },
+  ])
+  // The deal create still meets its full limit; the custom object's create meets a missing figure.
+  const ids = { deals: '0-3', tickets: '0-5', harvest: '2-4242001' }
+  const room = headroom(result.limits, ['pipeline:deals/wholesale', 'pipeline:harvest/picking'], ids, 'sandbox')
+  expect(Object.keys(room.blocked)).toEqual(['pipeline:deals/wholesale'])
+  expect(room.issues).toEqual([
+    {
+      code: 'W_LIMIT_UNREADABLE',
+      message:
+        "HubSpot's pipeline limit reading answered without the figure they need, so the plan could not check the pipeline limit for 1 create",
+      fix: 'check how many pipelines the portal holds in HubSpot before you apply',
+    },
+  ])
+})
+
+test('pipeline creates warn W_LIMIT_UNREADABLE on a refused reading or a standard object HubSpot does not list', () => {
+  const refused = headroom(
+    [{ key: 'pipelines', status: 'unreadable', issue: 'E_SCOPE' }],
+    ['pipeline:deals/wholesale', 'property:companies/a'],
+    { deals: '0-3' },
+    'sandbox',
+  )
+  expect(refused.blocked).toEqual({})
+  expect(refused.issues).toEqual([
+    {
+      code: 'W_LIMIT_UNREADABLE',
+      message:
+        "HubSpot's pipeline limit reading answered 403, so the plan could not check the pipeline limit for 1 create",
+      fix: 'add a crm.objects.<object>.read scope, such as crm.objects.deals.read, to the key',
+    },
+  ])
+  const unlisted = headroom(
+    [read('pipelines', 100, 1, { byObjectType: [{ objectTypeId: '0-3', limit: 100, usage: 1 }] })],
+    ['pipeline:tickets/support'],
+    { deals: '0-3', tickets: '0-5' },
+    'sandbox',
+  )
+  expect(unlisted.issues).toMatchObject([{ code: 'W_LIMIT_UNREADABLE' }])
+  // Without pipeline creates nothing warns.
+  expect(headroom([{ key: 'pipelines', status: 'unreadable', issue: 'E_SCOPE' }], [], {}, 'sandbox')).toEqual({
+    blocked: {},
+    issues: [],
+  })
+})

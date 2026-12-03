@@ -9,6 +9,7 @@ export default defineConfig({
   prefix: 'orch_',
   defaultTarget: 'sandbox',
   mode: 'takeover',
+  limits: { headroom: 'warn' },
   objects: {
     companies: {
       mode: 'takeover',
@@ -29,6 +30,7 @@ export default defineConfig({
       adopt: 'overwrite',
       allowDestroy: true,
       yesLimit: 100,
+      limits: { headroom: 'block', records: { cap: 25000, warnAt: 0.9 } },
       credentials: { read: { env: 'HUBSPOT_SANDBOX_KEY' }, write: { env: 'HUBSPOT_SANDBOX_WRITE_KEY' } },
       objects: {
         companies: { mode: 'takeover' },

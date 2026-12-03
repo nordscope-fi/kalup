@@ -388,6 +388,7 @@ const SETTINGS: Record<string, { example: string; levels: Level[] }> = {
   adopt: { levels: ['target'], example: "'overwrite'" },
   allowDestroy: { levels: ['target'], example: 'true' },
   yesLimit: { levels: ['target'], example: '100' },
+  limits: { levels: ['top', 'target'], example: "{ headroom: 'block' }" },
 }
 
 const LEVEL_NAMES: Record<Level, string> = {
@@ -485,6 +486,58 @@ const yesLimit: Parse<number> = (s, path) => {
 
 const mode = setting('addon', 'takeover')
 
+/** An integer from `min` to `max`. E_SETTING_VALUE, with the nearest allowed value, otherwise. */
+function integer(name: string, min: number, max: number, fallback: number): Parse<number> {
+  return (s, path) => {
+    const t = next(s)
+    const value = t.kind === 'number' ? Number(t.value.replaceAll('_', '')) : Number.NaN
+    if (Number.isInteger(value) && value >= min && value <= max) {
+      return value
+    }
+    const nearest = Number.isNaN(value) ? fallback : Math.min(max, Math.max(min, Math.round(value)))
+    return fail(
+      s,
+      'E_SETTING_VALUE',
+      t,
+      `${t.kind === 'number' ? t.value : show(t)} is not a value of ${name}, an integer from ${min} to ${max}`,
+      `did you mean ${nearest}?`,
+      path,
+    )
+  }
+}
+
+/** warnAt: a share of the record cap above 0 and at most 1. */
+const share: Parse<number> = (s, path) => {
+  const t = next(s)
+  const value = t.kind === 'number' ? Number(t.value.replaceAll('_', '')) : Number.NaN
+  if (value > 0 && value <= 1) {
+    return value
+  }
+  return fail(
+    s,
+    'E_SETTING_VALUE',
+    t,
+    `${t.kind === 'number' ? t.value : show(t)} is not a value of warnAt, a share above 0 and at most 1`,
+    'did you mean 0.8? it warns at 80% of the cap',
+    path,
+  )
+}
+
+// limits: how plan weighs creates against HubSpot's limits. The record cap is the subscription's, so it belongs to one
+// portal: only a target states it.
+const limitFields = { headroom: setting('warn', 'block') }
+const recordCap = shape({ cap: integer('cap', 1, 1_000_000_000, 25_000), warnAt: share }, ['cap'])
+const topLimits = shape(limitFields, [], (key) =>
+  key === 'records'
+    ? {
+        code: 'E_SETTING_LEVEL',
+        message: 'records is not allowed in the top-level limits: the record cap belongs to one portal',
+        fix: 'move it to targets.<target>.limits (targets: { sandbox: { limits: { records: { cap: 25000 } } } })',
+      }
+    : undefined,
+)
+const targetLimits = shape({ ...limitFields, records: recordCap }, [])
+
 const group = shape<{ label: string }>({ label: str }, ['label'])
 const option = shape({ value: str, label: str, as: str, hidden: bool, description: str }, ['value', 'label'])
 const lifecycle = shape({
@@ -578,6 +631,7 @@ const config: Parse<Partial<ConfigFile>> = shape(
     prefix: str,
     defaultTarget: str,
     mode,
+    limits: topLimits,
     objects: map(
       shape(
         { mode, include: list(str), exclude: list(str), custom: bool, as: str, pipelines: bool, associations: bool },
@@ -595,6 +649,7 @@ const config: Parse<Partial<ConfigFile>> = shape(
           adopt: setting('hold', 'overwrite'),
           allowDestroy: bool,
           yesLimit,
+          limits: targetLimits,
           credentials: shape({ read: env, write: env }, ['read']),
           objects: map(shape({ mode }, [], misplaced())),
           overrides: map(override),

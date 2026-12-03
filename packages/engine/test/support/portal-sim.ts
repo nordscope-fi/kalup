@@ -155,7 +155,13 @@ export interface SimPortalInput {
    * Limits Tracking bodies. Default: a limit of 1000 custom properties, 10 custom object types, and 100 pipelines on
    * deals and tickets and 100 across the custom objects.
    */
-  limits?: { associationLabels?: unknown; customObjectTypes?: unknown; customProperties?: unknown; pipelines?: unknown }
+  limits?: {
+    associationLabels?: unknown
+    customObjectTypes?: unknown
+    customProperties?: unknown
+    pipelines?: unknown
+    records?: unknown
+  }
   /** By the object type in the path: a standard object's name or a custom object's type ID. */
   objects?: Record<string, { groups?: SimGroupInput[]; properties?: SimPropertyInput[] }>
   /** Pipelines by the object type in the path, in list order. Default: none. */
@@ -238,7 +244,13 @@ export interface SimPortal {
   /** Per type ID a create made, the schema reads that still leave its name out. */
   hiddenNames: Map<number, number>
   keys: Record<string, string>
-  limits: { associationLabels?: unknown; customObjectTypes?: unknown; customProperties?: unknown; pipelines?: unknown }
+  limits: {
+    associationLabels?: unknown
+    customObjectTypes?: unknown
+    customProperties?: unknown
+    pipelines?: unknown
+    records?: unknown
+  }
   /** The model, by object type. Tests may edit it, to model a change made in the HubSpot UI. */
   objects: Map<string, ObjectModel>
   /** Pipelines by object type, in list order. Tests may edit them, to model a change made in the HubSpot UI. */
@@ -951,6 +963,9 @@ export function createPortalSim(portals: SimPortalInput[], now: () => Date = () 
     if (segments[1] === 'pipelines') {
       return { status: 200, body: p.limits.pipelines ?? pipelineLimits(p) }
     }
+    if (segments[1] === 'records') {
+      return { status: 200, body: p.limits.records ?? recordLimits(p) }
+    }
     if (segments[1] === 'associations/labels') {
       return { status: 200, body: p.limits.associationLabels ?? labelLimits(p) }
     }
@@ -965,6 +980,27 @@ export function createPortalSim(portals: SimPortalInput[], now: () => Date = () 
     }
     const count = p.schemas.length
     return { status: 200, body: p.limits.customObjectTypes ?? { limit: 10, usage: count, percentage: count * 10 } }
+  }
+
+  // The documented shape of GET /crm/limits/2026-09/records (limits-tracking guide): limit and usage per standard
+  // object, overall figures and each custom object's usage. The simulator holds no records, so every usage is 0 but
+  // a custom object in recordsIn, which holds 1. The limits are the guide's example figures. Unverified: no live run.
+  function recordLimits(p: SimPortal): unknown {
+    const standard = ['0-1', '0-2', '0-3', '0-5'].map((objectTypeId) => ({
+      objectTypeId,
+      limit: 15_000_000,
+      usage: 0,
+      percentage: 0,
+    }))
+    const custom = p.schemas.map((s) => ({
+      objectTypeId: s.objectTypeId,
+      usage: p.recordsIn.has(s.objectTypeId) ? 1 : 0,
+    }))
+    const overallUsage = custom.reduce((sum, c) => sum + c.usage, 0)
+    return {
+      hubspotDefinedObjectTypes: standard,
+      customObjectTypes: { overallLimit: 1_500_000, overallUsage, overallPercentage: 0, byObjectType: custom },
+    }
   }
 
   // Observed (2026-10-05): one entry per direction a label was made in, its object types by type ID, only for the pairs

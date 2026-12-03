@@ -133,6 +133,7 @@ test('the Limits Tracking row reads each limit on its own path, and the resource
     customObjectTypes: { method: 'GET', path: '/crm/limits/2026-09/custom-object-types', tag: 'read' },
     pipelines: { method: 'GET', path: '/crm/limits/2026-09/pipelines', tag: 'read' },
     associationLabels: { method: 'GET', path: '/crm/limits/2026-09/associations/labels', tag: 'read' },
+    records: { method: 'GET', path: '/crm/limits/2026-09/records', tag: 'read' },
   })
   expect(registry.pipeline.limitKey).toBe('pipelines')
   expect(registry.association.limitKey).toBe('association-labels')

@@ -19,12 +19,17 @@ import {
   holdsScope,
   KalupError,
   limitScope,
+  limitSettings,
   type PortalInfo,
   pinWarnings,
   plural,
   policyOf,
+  type RecordCheck,
+  readRecords,
   readScope,
   readTokenInfo,
+  recordCheck,
+  recordIssues,
   registry,
   STANDARD_OBJECTS,
   sanitize,
@@ -83,6 +88,11 @@ export interface TargetStatus {
   protectedBy?: 'config' | 'default'
   /** The first issue's message when `check` is not ok. */
   reason?: string
+  /**
+   * The records HubSpot counts, per object and in all, against the record cap `limits.records` states. Present only
+   * when the target states one and the portal answered.
+   */
+  records?: RecordCheck
   scopes: ScopeCheck[]
   /** The state file of the pinned portal, read and never written. Absent on a pending target. */
   state?: StateStatus
@@ -239,6 +249,15 @@ async function checkTarget(
   }
   if (info !== undefined) {
     out.keyScopes = keyScopesOf(info.scopes, out, wanted, issues)
+  }
+  const settings = limitSettings(loaded.config, name)
+  if (settings.records) {
+    try {
+      out.records = recordCheck(await readRecords(http), settings)
+    } catch (error) {
+      return fail(out, 'unreachable', error, issues)
+    }
+    issues.push(...recordIssues(out.records, name))
   }
   return out
 }
@@ -403,8 +422,23 @@ function describe(root: string, t: TargetStatus, recommended: string, writeScope
     `  Scopes: ${scopes.length > 0 ? scopes.join(', ') : 'none needed'}`,
     `  Also recommended: ${recommended}${limit} (the property limit check in plan)`,
     writeLine(t, writeScopes),
+    ...(t.records ? [recordLine(t.records)] : []),
     stateLine(root, t.state),
   ]
+}
+
+// The record count against the cap, with the objects that hold the most records first.
+function recordLine(records: RecordCheck): string {
+  if (records.status === 'unreadable') {
+    return `  Records: could not be read (${records.issue}); cap ${records.cap}`
+  }
+  const percent = Math.floor((records.usage / records.cap) * 1000) / 10
+  const top = records.byObjectType
+    .filter((e) => e.usage > 0)
+    .sort((a, b) => b.usage - a.usage)
+    .slice(0, 5)
+    .map((e) => `${e.label ?? e.objectTypeId} ${e.usage}`)
+  return `  Records: ${records.usage} of ${records.cap} (${percent}%)${top.length > 0 ? `: ${top.join(', ')}` : ''}`
 }
 
 // The key apply writes with and the write scopes it needs besides the read scopes: each ok or missing when

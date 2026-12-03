@@ -152,6 +152,39 @@ interface Credential {
 }
 
 /**
+ * How plan weighs its creates against HubSpot's Limits Tracking readings. At the top level for every target; a
+ * target's own `limits` wins field by field.
+ */
+export interface Limits {
+  /**
+   * What plan does when a limit has room for fewer creates than it plans: `'warn'` plans them all and warns
+   * (`W_LIMIT_HEADROOM`); `'block'` blocks the creates past the room, in address order, with reason `limit`. A limit
+   * with no room left blocks either way.
+   * @default 'warn'
+   */
+  headroom?: 'warn' | 'block'
+}
+
+/** A target's `limits`: the shared fields, and the record cap of the portal's subscription. */
+export interface TargetLimits extends Limits {
+  /**
+   * The account-wide record cap of the portal's subscription, which HubSpot's Limits Tracking API does not report.
+   * `plan` and `status` add up the records HubSpot counts and warn (`W_RECORD_CAP`) from `warnAt` of the cap. It never
+   * blocks a configuration write.
+   * @default undefined, so no record count is read
+   */
+  records?: {
+    /** The most records the subscription holds, such as 25000 or 250000. A positive integer. */
+    cap: number
+    /**
+     * The share of the cap at which plan and status warn, above 0 and at most 1.
+     * @default 0.8
+     */
+    warnAt?: number
+  }
+}
+
+/**
  * A named portal pinned to a portal ID. A target is a name you chose, never an environment. `portalId` is optional
  * here only because the reader tolerates a missing one so validate can report it; {@link KalupConfig} requires it.
  */
@@ -188,6 +221,11 @@ export interface Target {
    * @default 'hold'
    */
   drift?: 'hold' | 'overwrite'
+  /**
+   * Limit checks and the record cap on this target. Each field stated wins over the top-level `limits`.
+   * @default the top-level limits
+   */
+  limits?: TargetLimits
   /**
    * The mode on this target, for every object. It wins over the top level and `objects.<object>.mode`; only
    * `targets.<target>.objects.<object>.mode` wins over it.
@@ -232,6 +270,11 @@ export interface KalupConfig {
    * @default 'hubspot'
    */
   dir?: string
+  /**
+   * Limit checks for every target, unless a target states its own.
+   * @default { headroom: 'warn' }
+   */
+  limits?: Limits
   /**
    * The mode for every object, unless an object or a target states its own.
    * @default 'addon'

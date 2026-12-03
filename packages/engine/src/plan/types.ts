@@ -1,4 +1,6 @@
 // The plan/1 contract. plan-1.schema.json is its schema; docs/architecture.md section 7 describes every field.
+
+import type { RecordCheck } from '../engine/records.js'
 import type { Address, Provenance } from '../ir/types.js'
 import type { IssueCode } from '../issues.js'
 
@@ -25,7 +27,8 @@ export interface Plan {
   permanentNames: number
   /** 'pl_' plus the first 12 hex characters of writesHash. */
   planId: string
-  preflight: { limits: LimitReading[] }
+  /** `records` only when the target states a record cap: what HubSpot counts, and that cap. */
+  preflight: { limits: LimitReading[]; records?: RecordCheck }
   /** null without state, never a made-up lineage. */
   stateLineage: string | null
   /** null without state. */
@@ -67,14 +70,18 @@ export interface PlanCoverage {
   unsupported: Address[]
 }
 
-/** One Limits Tracking reading. An unreadable reading blocks nothing. */
+/**
+ * One Limits Tracking reading. An unreadable reading blocks nothing. A pipelines reading whose answer held the standard
+ * objects' figures but not the custom objects' overall ones is read without `limit` and `usage`; every other read
+ * reading has both.
+ */
 export type LimitReading =
   | {
       byObjectType?: { limit: number; objectTypeId: string; usage: number }[]
       key: string
-      limit: number
+      limit?: number
       status: 'read'
-      usage: number
+      usage?: number
     }
   | { issue: IssueCode; key: string; status: 'unreadable' }
 

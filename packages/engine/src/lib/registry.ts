@@ -232,6 +232,10 @@ export const registry = {
       // Per direction of each object pair with a label, the labels and their count against a limit of 50 (live runs,
       // 2026-10-05). It counts a deleted label for up to 40 s.
       associationLabels: { method: 'GET', path: '/crm/limits/2026-09/associations/labels', tag: 'read' },
+      // Per standard object, limit and usage of records; the custom objects' overall usage and each one's. No tier and
+      // no account-wide cap. Read when a target states limits.records.
+      //   https://developers.hubspot.com/docs/api-reference/latest/crm/limits-tracking/get-records
+      records: { method: 'GET', path: '/crm/limits/2026-09/records', tag: 'read' },
     },
   },
 } as const satisfies Record<string, RegistryRow>

@@ -84,6 +84,7 @@ import {
   writesPipelines,
 } from './derive.js'
 import { hasEffect, sha256, writesHash } from './digest.js'
+import { limitSettings } from './limits.js'
 import {
   listsRead,
   type Observation,
@@ -97,6 +98,7 @@ import {
 } from './observe.js'
 import { type Policy, policyOf } from './policy.js'
 import { headroom, type LimitRequest } from './preflight.js'
+import { type RecordReading, recordCheck, recordIssues } from './records.js'
 import { modeOf, optionsOf, takeoverObjects } from './settings.js'
 import { type Candidates, takeoverCandidates } from './takeover.js'
 import {
@@ -146,6 +148,8 @@ export interface PlanInput {
   observation: Observation
   /** What the portal guard verified. */
   portal: Pick<PortalInfo, 'accountType' | 'portalId' | 'uiDomain'>
+  /** The record counts preflight read, when the target states a record cap. */
+  records?: RecordReading
   /** The verified portal's state as the command read it; null when it has none. */
   state: TargetState | null
   /** The `--take config` selectors, in the order given. */
@@ -333,6 +337,7 @@ export function plan(given: PlanInput): Planned {
   const stateLineage = state?.lineage ?? null
   const stateSerial = state?.serial ?? null
   const hash = writesHash({ target: planTarget, stateLineage, stateSerial, normVersions, bindings, steps })
+  const records = recordCheck(input.records, limitSettings(loaded.config, target))
   const result: Plan = {
     format: 'plan/1',
     planId: `pl_${hash.slice('sha256:'.length, 'sha256:'.length + 12)}`,
@@ -347,7 +352,7 @@ export function plan(given: PlanInput): Planned {
     permanentNames: portal.accountType === 'STANDARD' ? open.filter((s) => s.action === 'create').length : 0,
     budget: { estimatedCalls: callsOf(steps, missing, bindings), dailyRemaining: input.dailyRemaining },
     writesHash: hash,
-    preflight: { limits: input.limits },
+    preflight: { limits: input.limits, ...(records ? { records } : {}) },
     coverage: planCoverage(coverage, steps, excluded, unobserved),
     notCovered: kinds.flatMap((kind) => {
       const line = NOT_COVERED[kind]
@@ -362,7 +367,8 @@ export function plan(given: PlanInput): Planned {
     throw new KalupError(invalid)
   }
   const pins = pinWarnings(kinds.map((kind) => registry[kind]))
-  return { plan: result, issues: [...issues, ...warnings(input, result.coverage, unobserved), ...pins] }
+  const recorded = recordIssues(records, target)
+  return { plan: result, issues: [...issues, ...recorded, ...warnings(input, result.coverage, unobserved), ...pins] }
 }
 
 /**
@@ -405,6 +411,7 @@ export function planReads(given: Pick<PlanInput, 'loaded' | 'observation' | 'sta
       ),
       associationPairs: labelPairs(decided.steps),
       objectTypeIds: typeIdsOf(coverage),
+      ...(limitSettings(input.loaded.config, input.target).records ? { records: true } : {}),
     },
   }
 }
@@ -715,7 +722,7 @@ function decidePass(
     const creates = pending
       .filter((s) => s.action === 'create' && s.risk !== 'blocked' && !plainAssociation(s))
       .map((s) => s.address)
-    const room = headroom(input.limits, creates, ids, target)
+    const room = headroom(input.limits, creates, ids, target, limitSettings(loaded.config, target).headroom)
     issues.push(...room.issues)
     for (const next of pending) {
       const block = own(room.blocked, next.address)

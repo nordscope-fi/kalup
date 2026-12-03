@@ -34,6 +34,7 @@ export { type ApprovalMode, decideApproval, destructiveSteps } from './engine/ap
 export { type Comparison, compare, compareOutcome, compareText, resolveSide } from './engine/compare.js'
 export { dictionary } from './engine/dictionary.js'
 export { approvalContext, hasEffect, sha256, writesHash } from './engine/digest.js'
+export { type LimitSettings, limitSettings } from './engine/limits.js'
 export {
   configObservation,
   listsRead,
@@ -58,6 +59,14 @@ export {
   rebuiltState,
   type Stale,
 } from './engine/rebuild.js'
+export {
+  type RecordCheck,
+  type RecordEntry,
+  type RecordReading,
+  readRecords,
+  recordCheck,
+  recordIssues,
+} from './engine/records.js'
 export { derivedExact, modeOf, takeoverObjects } from './engine/settings.js'
 export { SETTLE_MS } from './engine/settling.js'
 export {

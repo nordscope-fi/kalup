@@ -1248,7 +1248,7 @@ export const issues = {
     title: 'A kalup.config.ts setting is at a level that does not allow it',
     summary: 'A setting in kalup.config.ts is at a level that does not allow it. Exit 3.',
     when: [
-      'Each setting has the levels it may stand at. `mode` goes at the top level, under `objects.<object>`, under `targets.<target>` or under `targets.<target>.objects.<object>`. `include`, `exclude`, `custom` and `as` go under `objects.<object>`, and are never per target. `protected`, `drift`, `adopt`, `allowDestroy` and `yesLimit` go under `targets.<target>` only: a portal opts itself in, so none of them is inherited from the project or an object. No setting goes in an override or a property definition.',
+      'Each setting has the levels it may stand at. `mode` goes at the top level, under `objects.<object>`, under `targets.<target>` or under `targets.<target>.objects.<object>`. `include`, `exclude`, `custom` and `as` go under `objects.<object>`, and are never per target. `protected`, `drift`, `adopt`, `allowDestroy` and `yesLimit` go under `targets.<target>` only: a portal opts itself in, so none of them is inherited from the project or an object. `limits` goes at the top level or under `targets.<target>`, and its `records` cap under `targets.<target>.limits` only, since it belongs to the subscription of one portal. No setting goes in an override or a property definition.',
     ],
     fix: [
       'Move the setting to one of the levels the fix lists, each with a snippet. The most specific statement of `mode` wins: `targets.<target>.objects.<object>`, then `targets.<target>`, then `objects.<object>`, then the top level.',
@@ -1265,7 +1265,7 @@ export const issues = {
     title: 'A kalup.config.ts setting has a value it does not allow',
     summary: 'A setting in kalup.config.ts has a value it does not allow. Exit 3.',
     when: [
-      "`mode` takes `'addon'` or `'takeover'`; `drift` and `adopt` take `'hold'` or `'overwrite'`; `yesLimit` takes an integer from 0 to 1000. The fix names the nearest allowed value.",
+      "`mode` takes `'addon'` or `'takeover'`; `drift` and `adopt` take `'hold'` or `'overwrite'`; `yesLimit` takes an integer from 0 to 1000. Under `limits`, `headroom` takes `'warn'` or `'block'`, `records.cap` a positive integer and `records.warnAt` a share above 0 and at most 1. The fix names the nearest allowed value.",
       '`dir` takes a folder inside the project, relative to `kalup.config.ts`: not an absolute path, not one that leaves the project through `..`, and not the project directory itself.',
       '`validate` also reports a name that `include` and `exclude` of one object both list, and a `targets.<target>.objects` key that `objects` does not declare.',
     ],
@@ -1837,9 +1837,11 @@ export const issues = {
     when: [
       "Before it plans, `plan` reads HubSpot's Limits Tracking API for the custom property limit when the plan creates a property. It does not read the custom object limit, since custom object creates are unsupported. Properties count against the portal's limit and against their object's own limit, standard or custom, when HubSpot lists one. When the limit minus the usage is above 0 but below the number of creates, every create stays in the plan and the ones past the limit would fail. When nothing is left, each create is blocked with reason `limit` instead.",
       'A reading HubSpot refuses, or answers without a limit and usage, is unreadable and blocks nothing (`W_LIMIT_UNREADABLE`).',
+      "With `limits: { headroom: 'block' }`, at the top level of `kalup.config.ts` or under `targets.<target>`, the creates past the room are blocked with reason `limit` instead, in address order: the creates first in code-unit order take the room, so the same plan blocks the same creates every time. Association labels block that way too, even with no room left, although HubSpot counts a label deleted in the last 40 seconds.",
     ],
     fix: [
       "Leave some of the creates out on this target: add `{ '<address>': { skip: true } }` under `targets.<target>.overrides` for each one.",
+      "To have plan block the creates past the room instead of warning, set `limits: { headroom: 'block' }`.",
     ],
     example: {
       output: [
@@ -1849,11 +1851,13 @@ export const issues = {
   },
   W_LIMIT_UNREADABLE: {
     exit: '0',
-    title: "The plan creates properties and HubSpot's property limit could not be read",
+    title: "The plan creates properties or pipelines and HubSpot's limit for them could not be read",
     summary:
-      "A warning from `plan`, and from `apply` without a plan file: the plan creates properties, and HubSpot's property limit reading could not be read, so the plan did not check them against the limit. Exit stays 0. Nothing is blocked.",
+      "A warning from `plan`, and from `apply` without a plan file: the plan creates properties or pipelines, and HubSpot's limit reading for them could not be read, so the plan did not check them against the limit. Exit stays 0. Nothing is blocked. `plan` and `status` also give it when a target states a record cap and HubSpot's record count could not be read.",
     when: [
       "Before it plans a property create, `plan` reads HubSpot's Limits Tracking API for the custom property limit (W_LIMIT_HEADROOM). That read answers 403 to a key with `crm.schemas.*` scopes only, and 200 once the key holds one `crm.objects.<object>.read` scope of any object (live runs, 2026-09-29 and 2026-10-01). The message gives HubSpot's status, or the issue code for another error or a 200 without a limit and a usage (`E_HTTP`). A create past the limit then fails in `apply` instead of being blocked in the plan.",
+      "For pipelines, `plan` reads the pipelines limit when it creates a pipeline. A refused reading warns for every pipeline create. An answer that lacks the custom objects' overall figures still checks deal and ticket pipelines against their own figures, and warns for the custom object pipeline creates; a standard object HubSpot does not list warns the same way.",
+      'With `limits: { records: { cap } }` on a target, `plan` and `status` read the record count, and a refused reading warns that the cap could not be checked.',
     ],
     fix: [
       "Add a `crm.objects.<object>.read` scope to the key, such as `crm.objects.companies.read` (Development > Keys > Service keys); it also lets the key read that object's records, which Kalup never requests. One such scope, of any object, is enough for every Limits Tracking reading.",
@@ -2009,6 +2013,23 @@ export const issues = {
     example: {
       output: [
         'W_RATE_LIMIT: HubSpot sent no rate-limit headers. Sending at most 8 requests per second. (docs: errors/W_RATE_LIMIT.md)',
+      ],
+    },
+  },
+  W_RECORD_CAP: {
+    exit: '0',
+    title: 'The portal holds records near or over the record cap the target states',
+    summary:
+      'A warning from `plan` and `status`: the records HubSpot counts reach the share of the record cap set under `targets.<target>.limits.records` (`warnAt`, 80% by default), or pass the cap. Exit stays 0. Nothing is blocked: Kalup writes configuration, not records.',
+    when: [
+      "HubSpot's Limits Tracking API reports how many records each object holds, but not the account-wide record cap of the subscription. A target that states `limits: { records: { cap: 25000 } }` has `plan` and `status` read `GET /crm/limits/2026-09/records` and add up the usage of every standard object and the custom objects' overall usage. `plan --json` holds the count and the per-object breakdown under `preflight.records`, `status --json` under each target's `records`.",
+    ],
+    fix: [
+      'Archive or delete records before the next import, or raise `cap` under `targets.<target>.limits.records` when the subscription holds more. `warnAt` sets the share it warns from.',
+    ],
+    example: {
+      output: [
+        'W_RECORD_CAP: HubSpot counts 21000 records, 84% of the record cap of 25000 set under targets.production.limits.records (fix: plan the next imports against the records left, or raise cap there if the subscription holds more) (docs: errors/W_RECORD_CAP.md)',
       ],
     },
   },

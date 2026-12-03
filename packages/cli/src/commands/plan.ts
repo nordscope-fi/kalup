@@ -98,7 +98,7 @@ export async function planTarget(
   })
   issues.push(...unfinished(state?.lastApply), ...unmovedState(root, portal.portalId))
   const reads = planReads({ loaded, observation, state, take, target })
-  const { limits } = await preflight(http, reads.limits)
+  const { limits, records } = await preflight(http, reads.limits)
   const archived: Record<string, ArchivedProperty[]> = {}
   for (const [key, objectType] of Object.entries(reads.archived)) {
     // biome-ignore lint/performance/noAwaitInLoops: serial HubSpot requests, one object at a time for the rate limits
@@ -114,6 +114,7 @@ export async function planTarget(
     loaded,
     observation,
     portal,
+    ...(records ? { records } : {}),
     state,
     take,
     target,

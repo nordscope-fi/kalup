@@ -75,6 +75,11 @@ const credentials = {
   write: { env: 'HUBSPOT_SANDBOX_WRITE_KEY' },
 } satisfies Required<NonNullable<Target['credentials']>>
 
+const targetLimits = {
+  headroom: 'block',
+  records: { cap: 25_000, warnAt: 0.9 },
+} satisfies Required<NonNullable<Target['limits']>>
+
 const targetObject = { mode: 'takeover' } satisfies Required<TargetObject>
 
 const target = {
@@ -85,6 +90,7 @@ const target = {
   adopt: 'overwrite',
   allowDestroy: true,
   yesLimit: 100,
+  limits: targetLimits,
   credentials,
   objects: { companies: targetObject },
   overrides: { 'property:companies/soil_type': override },
@@ -107,6 +113,7 @@ const config = {
   prefix: 'orch_',
   defaultTarget: 'sandbox',
   mode: 'takeover',
+  limits: { headroom: 'warn' },
   objects: { companies: scope },
   targets: { sandbox: target },
 } satisfies Required<KalupConfig>

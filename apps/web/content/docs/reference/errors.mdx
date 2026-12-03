@@ -132,7 +132,7 @@ Agents: act on `fix`, not on the message. On exit 3, fix the file and line the i
 | [W_LARGE_SCOPE](#w_large_scope) | 0 | A pull wrote more than 200 properties into a new object file |
 | [W_LEGACY_DIR](#w_legacy_dir) | 0 | The object files are in `kalup/`, the old default folder |
 | [W_LIMIT_HEADROOM](#w_limit_headroom) | 0 | HubSpot reports room for fewer custom properties than the plan creates |
-| [W_LIMIT_UNREADABLE](#w_limit_unreadable) | 0 | The plan creates properties and HubSpot's property limit could not be read |
+| [W_LIMIT_UNREADABLE](#w_limit_unreadable) | 0 | The plan creates properties or pipelines and HubSpot's limit for them could not be read |
 | [W_MODE_SHADOWED](#w_mode_shadowed) | 0 | A target's mode overrides an object's mode |
 | [W_OBJECT_FIELD](#w_object_field) | 0 | A custom object name, label or secondary display list HubSpot would refuse |
 | [W_OBJECT_PROPERTY](#w_object_property) | 0 | A custom object's display, required or searchable field names a property the object file does not list |
@@ -142,6 +142,7 @@ Agents: act on `fix`, not on the message. On exit 3, fix the file and line the i
 | [W_PREFIX](#w_prefix) | 0 | A managed property lacks the project prefix |
 | [W_RATE_HEADERS](#w_rate_headers) | 0 | No rate-limit headers (from `status`), or no daily figure (from `plan` and `apply`) |
 | [W_RATE_LIMIT](#w_rate_limit) | 0 | No rate-limit headers (from `pull`, `plan`, `snapshot` and `compare`) |
+| [W_RECORD_CAP](#w_record_cap) | 0 | The portal holds records near or over the record cap the target states |
 | [W_STATE_NOT_MOVED](#w_state_not_moved) | 0 | `state: 'repo'` finds no state file, but the local state directory has one |
 | [W_SETTLING](#w_settling) | 0; 1 with `compare`, which stops with `E_INCOMPLETE`; 2 with `pull --check --exit-code`, which counts it as pending | HubSpot still serves an older copy of what was just written |
 | [W_UNADDRESSABLE_NAME](#w_unaddressable_name) | 0, or 1 with `compare` for a property config names | A portal group or property has a name no address can hold, so the read left it out |
@@ -1180,7 +1181,7 @@ E_SCOPE: HubSpot refused GET /crm-object-schemas/2026-09/schemas (403). The key 
 
 A setting in kalup.config.ts is at a level that does not allow it. Exit 3.
 
-Each setting has the levels it may stand at. `mode` goes at the top level, under `objects.<object>`, under `targets.<target>` or under `targets.<target>.objects.<object>`. `include`, `exclude`, `custom` and `as` go under `objects.<object>`, and are never per target. `protected`, `drift`, `adopt`, `allowDestroy` and `yesLimit` go under `targets.<target>` only: a portal opts itself in, so none of them is inherited from the project or an object. No setting goes in an override or a property definition.
+Each setting has the levels it may stand at. `mode` goes at the top level, under `objects.<object>`, under `targets.<target>` or under `targets.<target>.objects.<object>`. `include`, `exclude`, `custom` and `as` go under `objects.<object>`, and are never per target. `protected`, `drift`, `adopt`, `allowDestroy` and `yesLimit` go under `targets.<target>` only: a portal opts itself in, so none of them is inherited from the project or an object. `limits` goes at the top level or under `targets.<target>`, and its `records` cap under `targets.<target>.limits` only, since it belongs to the subscription of one portal. No setting goes in an override or a property definition.
 
 **Fix.** Move the setting to one of the levels the fix lists, each with a snippet. The most specific statement of `mode` wins: `targets.<target>.objects.<object>`, then `targets.<target>`, then `objects.<object>`, then the top level.
 
@@ -1196,7 +1197,7 @@ kalup.config.ts:6: E_SETTING_LEVEL: allowDestroy is not allowed in objects.compa
 
 A setting in kalup.config.ts has a value it does not allow. Exit 3.
 
-`mode` takes `'addon'` or `'takeover'`; `drift` and `adopt` take `'hold'` or `'overwrite'`; `yesLimit` takes an integer from 0 to 1000. The fix names the nearest allowed value.
+`mode` takes `'addon'` or `'takeover'`; `drift` and `adopt` take `'hold'` or `'overwrite'`; `yesLimit` takes an integer from 0 to 1000. Under `limits`, `headroom` takes `'warn'` or `'block'`, `records.cap` a positive integer and `records.warnAt` a share above 0 and at most 1. The fix names the nearest allowed value.
 
 `dir` takes a folder inside the project, relative to `kalup.config.ts`: not an absolute path, not one that leaves the project through `..`, and not the project directory itself.
 
@@ -1689,7 +1690,11 @@ Before it plans, `plan` reads HubSpot's Limits Tracking API for the custom prope
 
 A reading HubSpot refuses, or answers without a limit and usage, is unreadable and blocks nothing ([`W_LIMIT_UNREADABLE`](#w_limit_unreadable)).
 
+With `limits: { headroom: 'block' }`, at the top level of `kalup.config.ts` or under `targets.<target>`, the creates past the room are blocked with reason `limit` instead, in address order: the creates first in code-unit order take the room, so the same plan blocks the same creates every time. Association labels block that way too, even with no room left, although HubSpot counts a label deleted in the last 40 seconds.
+
 **Fix.** Leave some of the creates out on this target: add `{ '<address>': { skip: true } }` under `targets.<target>.overrides` for each one.
+
+To have plan block the creates past the room instead of warning, set `limits: { headroom: 'block' }`.
 
 ```text
 W_LIMIT_HEADROOM: the plan creates 3 custom properties and HubSpot reports room for 2 more (limit 1000, 998 in use) (fix: leave some of them out on this target with skip overrides under targets.sandbox.overrides) (docs: errors/W_LIMIT_HEADROOM.md)
@@ -1697,9 +1702,13 @@ W_LIMIT_HEADROOM: the plan creates 3 custom properties and HubSpot reports room 
 
 ### W_LIMIT_UNREADABLE
 
-A warning from `plan`, and from `apply` without a plan file: the plan creates properties, and HubSpot's property limit reading could not be read, so the plan did not check them against the limit. Exit stays 0. Nothing is blocked.
+A warning from `plan`, and from `apply` without a plan file: the plan creates properties or pipelines, and HubSpot's limit reading for them could not be read, so the plan did not check them against the limit. Exit stays 0. Nothing is blocked. `plan` and `status` also give it when a target states a record cap and HubSpot's record count could not be read.
 
 Before it plans a property create, `plan` reads HubSpot's Limits Tracking API for the custom property limit (W_LIMIT_HEADROOM). That read answers 403 to a key with `crm.schemas.*` scopes only, and 200 once the key holds one `crm.objects.<object>.read` scope of any object (live runs, 2026-09-29 and 2026-10-01). The message gives HubSpot's status, or the issue code for another error or a 200 without a limit and a usage ([`E_HTTP`](#e_http)). A create past the limit then fails in `apply` instead of being blocked in the plan.
+
+For pipelines, `plan` reads the pipelines limit when it creates a pipeline. A refused reading warns for every pipeline create. An answer that lacks the custom objects' overall figures still checks deal and ticket pipelines against their own figures, and warns for the custom object pipeline creates; a standard object HubSpot does not list warns the same way.
+
+With `limits: { records: { cap } }` on a target, `plan` and `status` read the record count, and a refused reading warns that the cap could not be checked.
 
 **Fix.** Add a `crm.objects.<object>.read` scope to the key, such as `crm.objects.companies.read` (Development > Keys > Service keys); it also lets the key read that object's records, which Kalup never requests. One such scope, of any object, is enough for every Limits Tracking reading.
 
@@ -1831,6 +1840,18 @@ Kalup paces requests from HubSpot's rate-limit headers. Without them it sends at
 
 ```text
 W_RATE_LIMIT: HubSpot sent no rate-limit headers. Sending at most 8 requests per second. (docs: errors/W_RATE_LIMIT.md)
+```
+
+### W_RECORD_CAP
+
+A warning from `plan` and `status`: the records HubSpot counts reach the share of the record cap set under `targets.<target>.limits.records` (`warnAt`, 80% by default), or pass the cap. Exit stays 0. Nothing is blocked: Kalup writes configuration, not records.
+
+HubSpot's Limits Tracking API reports how many records each object holds, but not the account-wide record cap of the subscription. A target that states `limits: { records: { cap: 25000 } }` has `plan` and `status` read `GET /crm/limits/2026-09/records` and add up the usage of every standard object and the custom objects' overall usage. `plan --json` holds the count and the per-object breakdown under `preflight.records`, `status --json` under each target's `records`.
+
+**Fix.** Archive or delete records before the next import, or raise `cap` under `targets.<target>.limits.records` when the subscription holds more. `warnAt` sets the share it warns from.
+
+```text
+W_RECORD_CAP: HubSpot counts 21000 records, 84% of the record cap of 25000 set under targets.production.limits.records (fix: plan the next imports against the records left, or raise cap there if the subscription holds more) (docs: errors/W_RECORD_CAP.md)
 ```
 
 ### W_STATE_NOT_MOVED

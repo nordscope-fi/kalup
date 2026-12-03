@@ -53,6 +53,20 @@ The key goes out as `Authorization: Bearer`. `init` prints the read scopes the p
 
 `protected: true` marks a portal `--yes` never covers: a person at a terminal applies, a saved plan or one made in the same run, or a reviewed CI job with `--approve` (apply.md). `init` does not write it; with config silent, only test portals, sandboxes and app developer accounts are unprotected. `drift` (`'hold'` or `'overwrite'`, default hold) acts only where state holds a base; `adopt` (same values, default hold) decides a unit with no base, as on a first adoption (plan.md). `allowDestroy` (default false) lets a destroy tombstone or takeover delete in this portal. `yesLimit` (0 to 1000, default 25) caps what `--yes` covers; `0` turns it off. `mode` and `objects: { <object>: { mode } }` set takeover per target (config.md). All of them enter the plan's approval digest, and none is inherited from the project or an object but `mode`.
 
+## Limits
+
+`limits` goes at the top level for every target or under `targets.<target>`, where each field it states wins. It stays in `kalup.config.ts` and never enters the IR or the approval digest; its effect on a plan shows in the steps.
+
+```ts
+limits: {
+  headroom: 'block',                    // or 'warn', the default
+  records: { cap: 25000, warnAt: 0.8 }, // targets.<target>.limits only
+},
+```
+
+- `headroom`: what plan does when a HubSpot limit has room for fewer creates than it plans (custom objects, properties, pipelines, association labels). `'warn'` plans them all with `W_LIMIT_HEADROOM`; `'block'` blocks the creates past the room with reason `limit`, in address order, so the same plan blocks the same creates. No room left blocks either way.
+- `records`: the record cap of the portal's subscription. HubSpot's Limits Tracking API reports how many records each object holds but not that cap, so the target states it. `plan` and `status` then read the count, show it per object in their JSON (`preflight.records`, `targets[].records`), and warn `W_RECORD_CAP` from `warnAt` (default 0.8). It never blocks: Kalup writes configuration, not records.
+
 ## Rebind
 
 `kalup target rebind <target> --portal <id>` points a target at a recreated test portal or sandbox that no other target pins (`E_DUPLICATE_PORTAL`) and the target's write key belongs to; state.md has the steps. Plans saved for the old portal are refused (`E_PLAN_DESTINATION`).

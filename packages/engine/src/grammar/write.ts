@@ -34,6 +34,7 @@ const configKeys = every<KalupConfig>()([
   'prefix',
   'defaultTarget',
   'mode',
+  'limits',
   'objects',
   'targets',
 ])
@@ -46,11 +47,15 @@ const targetKeys = every<Target>()([
   'adopt',
   'allowDestroy',
   'yesLimit',
+  'limits',
   'credentials',
   'objects',
   'overrides',
 ])
 const targetObjectKeys = every<TargetObject>()(['mode'])
+type TargetLimits = NonNullable<Target['limits']>
+const limitKeys = every<TargetLimits>()(['headroom', 'records'])
+const recordKeys = every<NonNullable<TargetLimits['records']>>()(['cap', 'warnAt'])
 const credentialKeys = every<NonNullable<Target['credentials']>>()(['read', 'write'])
 const overrideKeys = every<Override>()(['skip', 'name', 'definition', 'lookup'])
 const definitionKeys = every<Definition>()([
@@ -418,9 +423,20 @@ function target(t: Target): string[] {
       out.push('      },')
     } else if (k === 'credentials') {
       out.push(...wrap('credentials: ', pick(v as object, credentialKeys), ',', '      '))
+    } else if (k === 'limits') {
+      out.push(...wrap('limits: ', limits(v as TargetLimits), ',', '      '))
     } else {
       out.push(...wrap(`${k}: `, v, ',', '      '))
     }
+  }
+  return out
+}
+
+// A limits block in canonical key order, its record cap too.
+function limits(l: TargetLimits): Record<string, unknown> {
+  const out = pick(l, limitKeys)
+  if (l.records) {
+    out.records = pick(l.records, recordKeys)
   }
   return out
 }
@@ -438,6 +454,9 @@ function writeConfigFile(c: ConfigFile): string {
     }
     if (k === 'targets') {
       return section(k, c.targets, (name, t) => block(`    ${key(name)}: `, target(t), '    ', ','))
+    }
+    if (k === 'limits') {
+      return c.limits === undefined ? [] : wrap('limits: ', limits(c.limits), ',', '  ')
     }
     return c[k] === undefined ? [] : wrap(`${k}: `, c[k], ',', '  ')
   })

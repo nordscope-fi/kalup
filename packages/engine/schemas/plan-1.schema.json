@@ -196,6 +196,9 @@
           "items": {
             "$ref": "#/$defs/limitReading"
           }
+        },
+        "records": {
+          "$ref": "#/$defs/recordCheck"
         }
       },
       "additionalProperties": false
@@ -341,8 +344,56 @@
       },
       "additionalProperties": false
     },
+    "recordCheck": {
+      "description": "The records HubSpot counts against the record cap the target states under limits.records. usage adds up every standard object and the custom objects' overall usage. An unreadable reading carries the issue instead.",
+      "type": "object",
+      "required": ["status", "cap", "warnAt"],
+      "properties": {
+        "status": {
+          "enum": ["read", "unreadable"]
+        },
+        "issue": {
+          "type": "string"
+        },
+        "cap": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "warnAt": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "usage": {
+          "type": "integer"
+        },
+        "byObjectType": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["objectTypeId", "usage"],
+            "properties": {
+              "objectTypeId": {
+                "type": "string"
+              },
+              "usage": {
+                "type": "integer"
+              },
+              "label": {
+                "type": "string"
+              },
+              "custom": {
+                "const": true
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "limitReading": {
-      "description": "One Limits Tracking reading. An unreadable reading blocks nothing.",
+      "description": "One Limits Tracking reading. An unreadable reading blocks nothing. A read pipelines reading may lack limit and usage when HubSpot sent the standard objects' figures without the custom objects' overall ones.",
       "type": "object",
       "required": ["key", "status"],
       "properties": {
