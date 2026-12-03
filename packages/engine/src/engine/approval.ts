@@ -2,6 +2,7 @@
 // --approve with the digest of a plan a reviewer saw and a write key only a reviewed CI environment holds. A delete
 // needs the person, always. Pure: the command asks the person and passes what it learned.
 
+import { bin } from '../brand.js'
 import type { Issue } from '../lib/errors.js'
 import { plural } from '../lib/plural.js'
 import { sanitize } from '../lib/sanitize.js'
@@ -27,6 +28,11 @@ export interface ApprovalRequest {
   interactive: boolean
   plan: Pick<Plan, 'steps' | 'writesHash'>
   policy: Pick<Policy, 'protected' | 'yesLimit'>
+  /**
+   * For a plan made now, the command that saves it for review instead: `kalup plan --target <name> --out`. Without a
+   * terminal, when --yes would cover the plan, the fix offers that route.
+   */
+  save?: string
   target: string
   /** `--yes`. */
   yes: boolean
@@ -104,8 +110,17 @@ export function decideApproval(request: ApprovalRequest): Approval {
   }
   return refuse(
     `Applying needs approval from a person at a terminal, and there is none here (no terminal, --json, or CI set): this plan has ${plural(effects.length, 'step')} to apply.`,
-    person,
+    `${person}${yesRefusal(request, effects) === undefined ? reviewedRoute(request) : ''}`,
   )
+}
+
+// When --yes would cover the plan, the route that applies exactly the plan a person reviewed: a saved plan file with
+// --yes, which apply checks against its digest. Never `apply --target <name> --yes`, which approves a plan made then.
+function reviewedRoute(request: ApprovalRequest): string {
+  if (request.save === undefined) {
+    return `, or to review the plan and run ${request.command} --yes`
+  }
+  return `; or run ${request.save} and show the user the plan, then ask them to review it and run ${bin} apply <plan-file> --yes`
 }
 
 // What a plan's destructive steps do, in a few words: the deletes, then the steps that remove options.

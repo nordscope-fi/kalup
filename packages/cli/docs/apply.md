@@ -12,7 +12,7 @@ A plan with any effect (a write, adoption, release, delete or state-only update)
 - **`--yes`**: an unprotected target, no step Kalup derives as risky or destructive, at most the target's `yesLimit` (default 25; `0` turns `--yes` off) writes, adoptions and releases. It trusts the file once its digest matches, never past the risk or delete rules.
 - **`--approve <writesHash>`**: a reviewed CI job. The digest must equal the file's recomputed `writesHash` (`E_APPROVE_MISMATCH`), and the target must name its own `credentials.write`, read from the process environment, with no `.env` defining it (`E_APPROVE_CREDENTIAL`). It covers protected targets and risky steps, and shows only that the writes equal a reviewed digest, not that a review happened. A write key exported in a workstation shell satisfies it too, so keep that key only in CI. Agents never pass it.
 
-Every delete, and every option removal takeover asks for, needs the person at a terminal. Otherwise apply stops with `E_APPROVAL_REQUIRED`, exit 4, printing the command. Without a plan file, a protected target applies only for the person at a terminal; with no terminal apply stops after the portal guard, before it plans (`E_PROTECTED_SAVED_PLAN`, exit 4). In CI, save the plan with `kalup plan --out` and apply that file after review.
+Every delete, and every option removal takeover asks for, needs the person at a terminal. Otherwise apply stops with `E_APPROVAL_REQUIRED`, exit 4, printing the command, and, when `--yes` would cover the plan, the saved-plan route below. Without a plan file, a protected target applies only for the person at a terminal; with no terminal apply stops after the portal guard, before it plans (`E_PROTECTED_SAVED_PLAN`, exit 4). In CI, save the plan with `kalup plan --out` and apply that file after review.
 
 The terminal question stops an over-eager agent, not a hostile one: anything with a shell on the machine can read its keys.
 
@@ -67,3 +67,13 @@ There is no resume and no rollback. After a run that did not finish, run `kalup 
 ## Limits
 
 A read and the write after it are not atomic: an edit in HubSpot between the two is overwritten for that field. The lock keeps apart one user's commands on one machine only; in CI, one workflow per portal applies, in a concurrency group. A delete checks no use first; HubSpot refuses to archive a property a workflow, list, form or calculation uses, and apply names each use.
+
+## Applying when an agent prepares the plan
+
+An agent such as Claude Code can prepare an apply but should not approve it: its shell is not a terminal, so `apply` stops with `E_APPROVAL_REQUIRED`, and a person running `apply --target <name> --yes` approves a new plan made at that moment, not the one they reviewed. Use the saved plan instead:
+
+1. The agent runs `kalup plan --target <name> --out` and shows the plan.
+2. The person reviews it and runs `kalup apply .kalup/plans/<target>-<planId>.json --yes`. Apply checks the file's digest, so exactly the reviewed plan is applied, or nothing.
+
+`kalup apply --target <name> --yes` prints the plan ID and `writesHash` of the plan it made on stderr before any write, for example `Applying plan pl_3f9a1c2b7d4e, writesHash sha256:..., approved by --yes`. The plan ID is the start of the digest, which covers the target, its policy, the state serial and every write, so a plan made from the same config against the same portal and state gets the same ID: a person can compare it with the plan shown earlier. The writes start right after the line, so it is a check, not a gate: when the IDs differ, what ran was not the plan reviewed, and `kalup plan --target <name>` shows where the portal now stands. The saved-plan route above is the gate. The line is not printed under `--json`.
+

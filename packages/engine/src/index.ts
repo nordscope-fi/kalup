@@ -46,7 +46,7 @@ export {
   waitingOn,
 } from './engine/observe.js'
 export { type Planned, type PlanProject, plan, planPending, planReads, planText, type Selector } from './engine/plan.js'
-export { policyOf } from './engine/policy.js'
+export { policyOf, YES_LIMIT } from './engine/policy.js'
 export { preflight } from './engine/preflight.js'
 export { baseUnits, recordPulled } from './engine/pull-base.js'
 export {

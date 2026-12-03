@@ -46,6 +46,7 @@ test('J9 interrupted apply: plan again adopts what landed, E_LOCKED says how to 
   const shown = printed(locked).replaceAll(hostname(), '<host>').replace(PID, 'pid <pid>')
   expect(shown).toMatchInlineSnapshot(`
     "--- stderr
+    Applying plan pl_<id>, writesHash sha256:<digest>, approved by --yes
     E_LOCKED: portal 8800101 is locked by kalup apply for plan pl_<id> on <host>, pid <pid>, since <time>. That process has ended without releasing the lock. (fix: delete <dir>/locks/portal-8800101.lock only when no kalup command is running on <host>, then run your command again) (docs: errors/E_LOCKED.md)
     "
   `)

@@ -49,7 +49,7 @@ export interface Context {
   args: string[]
   cwd: string
   flags: Flags
-  /** Writes one line about a long wait to stderr; absent under --json. */
+  /** Writes one line to stderr while the command runs, such as a long wait; absent under --json. */
   progress?: (line: string) => void
   /** Present only when a person is at a terminal: stdin and stderr are terminals, no --json and no CI. */
   prompt?: Prompter

@@ -28,6 +28,7 @@ import {
   registry,
   STANDARD_OBJECTS,
   sanitize,
+  YES_LIMIT,
 } from '@kalup/engine'
 import { defaultKeyVariable, resolveReadKey } from '../lib/auth.js'
 import type { Issue } from '../lib/output.js'
@@ -148,6 +149,7 @@ export async function status(ctx: Context): Promise<Result<StatusData>> {
     // biome-ignore lint/performance/noAwaitInLoops: serial on purpose, one portal at a time for HubSpot's rate limits and target order
     targets.push(await checkTarget(root, name, loaded, wanted, found, warn))
   }
+  found.push(...names.flatMap((name) => yesLimitWarning(name, loaded.config.targets[name]?.yesLimit)))
   found.push(...pinWarnings(Object.values(registry)))
 
   const counts = {
@@ -241,6 +243,21 @@ async function checkTarget(
     out.keyScopes = keyScopesOf(info.scopes, out, wanted, issues)
   }
   return out
+}
+
+// A yesLimit above the default lets one --yes apply a larger plan nobody confirmed: questioned, never refused.
+function yesLimitWarning(name: string, limit: number | undefined): Issue[] {
+  if (limit === undefined || limit <= YES_LIMIT) {
+    return []
+  }
+  const shown = sanitize(name)
+  return [
+    {
+      code: 'W_YES_LIMIT',
+      message: `target ${shown} sets yesLimit: ${limit}, above the default of ${YES_LIMIT}: one --yes can apply up to ${limit} writes, adoptions and releases with nobody confirming them`,
+      fix: `remove yesLimit from targets.${shown} or set it to ${YES_LIMIT} or less, unless the higher limit is meant`,
+    },
+  ]
 }
 
 // The recommended scope and, when apply writes with the read key, each write scope, checked by name against what

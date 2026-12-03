@@ -10,6 +10,8 @@ A plan with any effect needs one approval. A person at a terminal (stdin and std
 
 Stop. Hand the command in the fix to the user, who runs it in a terminal and confirms it there. Agents never approve on the user's behalf.
 
+When `--yes` would cover the plan, the fix also offers the saved-plan route, for a shell that is not a terminal, such as an agent's: save the plan with `kalup plan --target <name> --out` and show it, then the person reviews it and runs `kalup apply <plan-file> --yes`. Apply checks the file's digest, so exactly the reviewed plan is applied, or nothing. Do not hand over `kalup apply --target <name> --yes`: it approves a new plan made at that moment, not the one reviewed. That run prints the plan ID and `writesHash` it applies on stderr before any write, to compare with the plan shown.
+
 ## Example
 
 ```

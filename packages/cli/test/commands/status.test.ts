@@ -251,6 +251,29 @@ test('protected: false in config holds on a STANDARD account: the line says no a
   expect(env.data?.targets[0]).toMatchObject({ name: 'production', protected: false, protectedBy: 'config' })
 })
 
+test('a yesLimit above the default is W_YES_LIMIT, exit 0; the default and lower are not', async () => {
+  keys('HUBSPOT_PROD_READ_KEY')
+  const read = "credentials: { read: { env: 'HUBSPOT_PROD_READ_KEY' } }"
+  for (const [limit, warned] of [
+    [200, true],
+    [25, false],
+    [0, false],
+  ] as const) {
+    const dir = withProduction(`portalId: 2222222, yesLimit: ${limit}, ${read}`)
+    stub(jsonResponse(200, production), noIntrospection(), listed(), listed())
+    // biome-ignore lint/performance/noAwaitInLoops: serial HubSpot requests against one stubbed fetch, in order
+    const out = await cli(dir, 'status', '--json')
+    expect(out.exitCode).toBe(0)
+    const found = parseEnvelope<StatusData>(out.stdout).issues.filter((issue) => issue.code === 'W_YES_LIMIT')
+    expect(found.length, `yesLimit ${limit}`).toBe(warned ? 1 : 0)
+  }
+  const dir = withProduction(`portalId: 2222222, yesLimit: 200, ${read}`)
+  stub(jsonResponse(200, production), noIntrospection(), listed(), listed())
+  expect((await cli(dir, 'status')).stderr).toContain(
+    'W_YES_LIMIT: target production sets yesLimit: 200, above the default of 25: one --yes can apply up to 200 writes, adoptions and releases with nobody confirming them (fix: remove yesLimit from targets.production or set it to 25 or less, unless the higher limit is meant) (docs: errors/W_YES_LIMIT.md)',
+  )
+})
+
 test('products are probed under e-commerce, the scope HubSpot lists, and a 403 names it', async () => {
   keys('HUBSPOT_PROD_READ_KEY')
   const dir = withProduction(

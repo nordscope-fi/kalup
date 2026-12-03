@@ -145,14 +145,15 @@ async function direct(ctx: Context): Promise<Applied> {
     return { ...nothing, issues: opened.warnings, text: `${head}${nothing.text}` }
   }
   const taken = (ctx.flags.take ?? []).map(shellWord).join(' ')
-  const command = `${bin} apply ${targetFlag(name)}${taken ? ` --take ${taken}` : ''}`
+  const takeFlag = taken ? ` --take ${taken}` : ''
   const applied = await approveAndRun(ctx, {
     root,
     plan,
     config: loaded.config,
     target,
     opened,
-    command,
+    command: `${bin} apply ${targetFlag(name)}${takeFlag}`,
+    save: `${bin} plan ${targetFlag(name)}${takeFlag} --out`,
     loaded,
   })
   return { ...applied, text: `${head}${applied.text}` }
@@ -186,6 +187,8 @@ interface Approving {
   opened: Opened
   plan: Plan
   root: string
+  /** For a plan made now: the command that saves it for review instead, offered when nothing here can approve it. */
+  save?: string
   target: Target
 }
 
@@ -219,6 +222,7 @@ async function approveAndRun(ctx: Context, run: Approving): Promise<Applied> {
     interactive: ctx.prompt !== undefined,
     plan,
     policy: plan.target,
+    ...(run.save ? { save: run.save } : {}),
     target: plan.target.name,
     yes: ctx.flags.yes,
   })
@@ -233,6 +237,11 @@ async function approveAndRun(ctx: Context, run: Approving): Promise<Applied> {
       ;(ctx.prompt as Prompter).tell(planText(plan, project).trimEnd().split('\n'))
     }
     await confirm(ctx.prompt as Prompter, plan, opened.portal)
+  }
+  if (approval.mode === 'yes' && run.loaded !== undefined) {
+    // --yes approved a plan made in this run, which nobody has seen: its ID and digest, before any write, so a person
+    // can compare them with a plan shown earlier. The same writes give the same planId and writesHash.
+    ctx.progress?.(`Applying plan ${plan.planId}, writesHash ${plan.writesHash}, approved by --yes`)
   }
   const journalAt = journalBase(root)
   const applied = await executePlan(

@@ -186,3 +186,34 @@ test('no fix ever suggests --approve', () => {
     expect(decided).not.toMatchObject({ refuse: { fix: expect.stringContaining('--approve') } })
   }
 })
+
+test('with no terminal, a plan --yes would cover also gets the reviewed route: a saved plan applied with --yes', () => {
+  const steps = [step('s1', 'create')]
+  const file = decideApproval(request(steps))
+  expect((file as { refuse: { fix: string } }).refuse.fix).toBe(
+    'ask the user to run kalup apply plan.json in a terminal, where they confirm it, or to review the plan and run kalup apply plan.json --yes',
+  )
+  const now = decideApproval(
+    request(steps, { command: 'kalup apply --target sandbox', save: 'kalup plan --target sandbox --out' }),
+  )
+  expect(now).toMatchObject({ refuse: { code: 'E_APPROVAL_REQUIRED', humanRequired: true } })
+  expect((now as { refuse: { fix: string } }).refuse.fix).toBe(
+    'ask the user to run kalup apply --target sandbox in a terminal, where they confirm it; or run kalup plan --target sandbox --out and show the user the plan, then ask them to review it and run kalup apply <plan-file> --yes',
+  )
+})
+
+test.each([
+  ['a risky step', [step('s1', 'update', 'risky')], YES_LIMIT, false],
+  ['a protected target', [step('s1', 'create')], YES_LIMIT, true],
+  ['more writes than yesLimit', [step('s1', 'create'), step('s2', 'create')], 1, false],
+])(
+  'with no terminal, a plan --yes would not cover gets only the terminal route: %s',
+  (_name, steps, yesLimit, guarded) => {
+    const decided = decideApproval(
+      request(steps, { save: 'kalup plan --target sandbox --out', policy: { protected: guarded, yesLimit } }),
+    )
+    expect((decided as { refuse: { fix: string } }).refuse.fix).toBe(
+      'ask the user to run kalup apply plan.json in a terminal, where they confirm it',
+    )
+  },
+)

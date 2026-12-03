@@ -44,6 +44,7 @@ export const issues = {
     ],
     fix: [
       "Stop. Hand the command in the fix to the user, who runs it in a terminal and confirms it there. Agents never approve on the user's behalf.",
+      "When `--yes` would cover the plan, the fix also offers the saved-plan route, for a shell that is not a terminal, such as an agent's: save the plan with `kalup plan --target <name> --out` and show it, then the person reviews it and runs `kalup apply <plan-file> --yes`. Apply checks the file's digest, so exactly the reviewed plan is applied, or nothing. Do not hand over `kalup apply --target <name> --yes`: it approves a new plan made at that moment, not the one reviewed. That run prints the plan ID and `writesHash` it applies on stderr before any write, to compare with the plan shown.",
     ],
     example: {
       output: [
@@ -2145,6 +2146,23 @@ export const issues = {
     example: {
       output: [
         'W_WRITE_SCOPE: the key in HUBSPOT_SANDBOX_KEY does not hold crm.schemas.companies.write, which apply needs for companies (fix: add the scope crm.schemas.companies.write to the key) (docs: errors/W_WRITE_SCOPE.md)',
+      ],
+    },
+  },
+  W_YES_LIMIT: {
+    exit: '0',
+    title: 'A target lets `--yes` cover more writes than the default',
+    summary: "A warning from `status`: a target's `yesLimit` is above the default of 25. Exit stays 0.",
+    when: [
+      '`--yes` applies a plan with no person confirming it, up to `yesLimit` writes, adoptions and releases on an unprotected target (25 by default). A higher limit lets one `--yes` cover a larger plan that nobody confirmed at a terminal. `status` names each target that sets it above 25, so the choice is made on purpose. Validate, plan and apply accept the setting as it is.',
+    ],
+    fix: [
+      'If nobody chose the higher limit for a reason, remove `yesLimit` from the target in `kalup.config.ts` or set it to 25 or less. For a larger plan, save it with `kalup plan --target <name> --out`, review it, and apply that file. Otherwise leave it: the warning changes nothing.',
+    ],
+    example: {
+      config: ['sandbox: { portalId: 1111111, yesLimit: 200 },'],
+      output: [
+        'W_YES_LIMIT: target sandbox sets yesLimit: 200, above the default of 25: one --yes can apply up to 200 writes, adoptions and releases with nobody confirming them (fix: remove yesLimit from targets.sandbox or set it to 25 or less, unless the higher limit is meant) (docs: errors/W_YES_LIMIT.md)',
       ],
     },
   },

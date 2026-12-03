@@ -273,12 +273,47 @@ test('apply without a file plans the unprotected target now and applies it throu
     s2 done Create property "Soil pH" (soil_ph) on companies
     2 done.
     State: <dir>/.kalup/state/portal-1111111.json (serial 4). Journal: <dir>/.kalup/journal/portal-1111111/pl_<id>-<time>.jsonl
+    --- stderr
+    Applying plan pl_<id>, writesHash sha256:<digest>, approved by --yes
     "
   `)
   expect(writes(sim)).toEqual([`POST ${groups}`, `POST ${companies}`])
   const again = await apply(dir, '--yes', '--json')
   expect(again.data?.outcome).toBe('nothing')
   expect(sim.writes().length).toBe(2)
+})
+
+test('apply without a file, a flag or a terminal offers the saved-plan route, which applies the plan reviewed', async () => {
+  const sim = portal()
+  const dir = copy('apply')
+  const out = await apply(dir, '--json')
+  expect(out.exitCode).toBe(4)
+  expect(out.env?.issues[0]).toMatchObject({
+    code: 'E_APPROVAL_REQUIRED',
+    fix: 'ask the user to run kalup apply --target sandbox in a terminal, where they confirm it; or run kalup plan --target sandbox --out and show the user the plan, then ask them to review it and run kalup apply <plan-file> --yes',
+    humanRequired: true,
+  })
+  expect(writes(sim)).toEqual([])
+  // The route: the plan saved for review, then that file under --yes.
+  const reviewed = await saved(dir)
+  const done = await apply(dir, 'plan.json', '--yes', '--json')
+  expect(done.exitCode, done.stdout).toBe(0)
+  expect(done.data?.planId).toBe(reviewed.planId)
+  expect(writes(sim)).toEqual([`POST ${groups}`, `POST ${companies}`])
+})
+
+test('apply --yes without a file prints the planId and writesHash of the plan it made before any write', async () => {
+  portal()
+  const dir = copy('apply')
+  const reviewed = await saved(dir)
+  const out = await apply(dir, '--target', 'sandbox', '--yes')
+  expect(out.exitCode, out.stderr).toBe(0)
+  expect(out.stderr).toContain(
+    `Applying plan ${reviewed.planId}, writesHash ${reviewed.writesHash}, approved by --yes\n`,
+  )
+  // A saved plan under --yes is the plan reviewed: no line.
+  const replay = await apply(dir, 'plan.json', '--yes')
+  expect(replay.stderr).not.toContain('Applying plan')
 })
 
 test('apply without a file on a protected target and no terminal is E_PROTECTED_SAVED_PLAN after the guard, exit 4', async () => {
