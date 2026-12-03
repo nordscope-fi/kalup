@@ -634,7 +634,16 @@ async function attemptWrite(run: Run, step: PlanStep, tries: Tries): Promise<Ste
   if (kindOf(step.address) === 'pipeline' && (step.changes ?? []).some((c) => c.unit === 'stages')) {
     return await reorderWrite(run, step, before, tries)
   }
+  return await sendWrite(run, step, before, tries)
+}
+
+// The request of one attempt, built from the read before it, and what HubSpot's answer means. A cancel that came while
+// it waited for capacity sent nothing.
+async function sendWrite(run: Run, step: PlanStep, before: Found, tries: Tries): Promise<StepResult | Again> {
   const sent = await send(run, payload(run, step, before))
+  if (sent.kind === 'cancelled') {
+    return stopped(run, step)
+  }
   if (sent.kind === 'wait') {
     return waited(run, step, sent, tries)
   }
@@ -727,6 +736,9 @@ async function labelMade(run: Run, step: PlanStep, before: Found, tries: Tries):
   }
   const params = { objectType: run.names.objectType(objectOf(step.address)), name: portalName(run, step) }
   const sent = await send(run, { type: 'group', path: 'update', params, body: { label } })
+  if (sent.kind === 'cancelled') {
+    return stopped(run, step)
+  }
   if (sent.kind === 'wait') {
     return waited(run, step, sent, tries)
   }
@@ -1659,12 +1671,15 @@ async function reorderWrite(run: Run, step: PlanStep, before: Found, tries: Trie
   const pipelineId = run.names.pipelineId(step.address)
   const fields = pipelinePatch(step.changes ?? [])
   let last: Extract<SendOutcome, { kind: 'ok' | 'uncertain' }> = { kind: 'ok', status: 200, body: before.raw }
+  // The last request of this step HubSpot took, if any: what a cancel part way settles.
+  let landed: Extract<SendOutcome, { kind: 'ok' }> | undefined
   if (Object.keys(fields).length > 0) {
     const sent = await send(run, { type: 'pipeline', path: 'update', params: { objectType, pipelineId }, body: fields })
     if (sent.kind !== 'ok') {
-      return await reorderStopped(run, step, sent, tries)
+      return await reorderStopped(run, step, sent, tries, landed)
     }
     last = sent
+    landed = sent
   }
   const approved = (step.changes?.find((c) => c.unit === 'stages')?.after ?? []) as string[]
   let current = before
@@ -1682,9 +1697,10 @@ async function reorderWrite(run: Run, step: PlanStep, before: Found, tries: Trie
     // biome-ignore lint/performance/noAwaitInLoops: serial HubSpot requests: each move reads the pipeline
     const sent = await send(run, { type: 'stage', path: 'update', params, body: { displayOrder: slot } })
     if (sent.kind !== 'ok') {
-      return await reorderStopped(run, step, sent, tries)
+      return await reorderStopped(run, step, sent, tries, landed)
     }
     last = sent
+    landed = sent
     try {
       current = await find(run, step, false)
     } catch (error) {
@@ -1695,12 +1711,18 @@ async function reorderWrite(run: Run, step: PlanStep, before: Found, tries: Trie
 }
 
 // A reorder request that did not land as asked ends the step: refused, waited (against the step's tries) or settled.
+// One the run cancelled before it went out settles what the requests before it left (`landed`), or, with none,
+// stops with nothing sent.
 async function reorderStopped(
   run: Run,
   step: PlanStep,
   sent: Exclude<SendOutcome, { kind: 'ok' }>,
   tries: Tries,
+  landed: Extract<SendOutcome, { kind: 'ok' }> | undefined,
 ): Promise<StepResult | Again> {
+  if (sent.kind === 'cancelled') {
+    return landed ? await settle(run, step, landed) : stopped(run, step)
+  }
   if (sent.kind === 'rejected') {
     return rejected(run, step, sent)
   }
@@ -1991,7 +2013,14 @@ async function read<T>(run: Wire, req: HttpRequest): Promise<T> {
 async function send(run: Wire, req: WriteRequest): Promise<SendOutcome> {
   const endpoint = endpointOf(req)
   const started = run.deps.now()
-  const sent = await run.deps.http.send(req)
+  // The signal and the halt are checked again right before the request goes out, after any wait for capacity.
+  const sent = await run.deps.http.send(req, {
+    halted: () => run.halt !== undefined,
+    ...(run.deps.signal ? { signal: run.deps.signal } : {}),
+  })
+  if (sent.kind === 'cancelled') {
+    return sent
+  }
   run.wrote ||= sent.kind === 'ok' || sent.kind === 'uncertain'
   const known = {
     ...(sent.status === undefined ? {} : { status: sent.status }),

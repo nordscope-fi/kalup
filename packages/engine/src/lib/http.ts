@@ -157,6 +157,17 @@ export type SendOutcome =
     }
   | { kind: 'wait'; status: number; daily: boolean; waitMs: number }
   | { kind: 'uncertain'; reason: 'timeout' | 'network' | 'server' | 'unreadable'; status?: number }
+  /** The run was cancelled or halted while the write waited for its turn: nothing was sent. */
+  | { kind: 'cancelled'; status?: undefined }
+
+/**
+ * What stops a write that is waiting for rate-limit capacity, checked once more right before it goes out: the run's
+ * signal, and its own halt (a journal it cannot write).
+ */
+export interface SendGuard {
+  halted?: () => boolean
+  signal?: AbortSignal
+}
 
 /**
  * One attempt of a read. `done` with the body; `retry` when a 429, a 5xx, a timeout or a network failure may clear
@@ -170,8 +181,11 @@ export interface WriteHttpClient extends HttpClient {
    * it journals every attempt and checks its signal between them.
    */
   readOnce: <T = unknown>(req: HttpRequest, attempt: number) => Promise<ReadAttempt<T>>
-  /** Sends one allowed write once. Never resends, and never throws for an HTTP outcome. */
-  send: (req: WriteRequest) => Promise<SendOutcome>
+  /**
+   * Sends one allowed write once. Never resends, and never throws for an HTTP outcome. `guard` is checked after the
+   * wait for rate-limit capacity, right before the request goes out: when it says stop, nothing is sent.
+   */
+  send: (req: WriteRequest, guard?: SendGuard) => Promise<SendOutcome>
 }
 
 /** HubSpot's `context` on an error body: string lists by name, every string quoted and the key cut out. */
@@ -295,7 +309,7 @@ export function createWriteHttp(options: WriteHttpOptions): WriteHttpClient {
   const { client, readOnce } = readClient({ key, fetch, warn, bucket, timeoutMs })
   const allowed = new Set(allow.map((route) => `${route.type}.${route.path}`))
 
-  async function send(req: WriteRequest): Promise<SendOutcome> {
+  async function send(req: WriteRequest, guard: SendGuard = {}): Promise<SendOutcome> {
     const endpoint = endpointOf(req)
     if (!(endpoint.tag === 'write' && allowed.has(`${req.type}.${req.path}`))) {
       throw new KalupError({
@@ -313,6 +327,10 @@ export function createWriteHttp(options: WriteHttpOptions): WriteHttpClient {
     }
     const { url, init } = build(endpoint, req, key)
     await bucket.take()
+    // A cancel or a halt that came while the write waited for capacity: nothing goes out.
+    if (guard.signal?.aborted === true || guard.halted?.() === true) {
+      return { kind: 'cancelled' }
+    }
     const answer = await exchange(fetch, url.toString(), init, timeoutMs, key)
     if (answer.kind !== 'answered') {
       return { kind: 'uncertain', reason: answer.kind }
