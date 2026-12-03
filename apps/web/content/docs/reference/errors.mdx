@@ -55,7 +55,7 @@ Agents: act on `fix`, not on the message. On exit 3, fix the file and line the i
 | [E_DUPLICATE_PORTAL](#e_duplicate_portal) | 3 | Two targets pin the same portal |
 | [E_HS_PREFIX](#e_hs_prefix) | 3 | A managed property named with a prefix HubSpot reserves |
 | [E_HTTP](#e_http) | 1 | Any other HubSpot error |
-| [E_INCOMPLETE](#e_incomplete) | 1 | `pull`, `compare`, `apply`, `state rebuild --write` or `target rebind` could not read everything it needed |
+| [E_INCOMPLETE](#e_incomplete) | 1 | A command could not read everything it needed |
 | [E_IR_SCHEMA](#e_ir_schema) | 3 | The derived IR or a snapshot file does not match the `ir/1` schema |
 | [E_JOURNAL_WRITE](#e_journal_write) | 1, or 5 after `apply` wrote | `apply` could not write a line of its journal |
 | [E_KEY_COLLISION](#e_key_collision) | 3 | Two properties of one object share a key |
@@ -89,7 +89,7 @@ Agents: act on `fix`, not on the message. On exit 3, fix the file and line the i
 | [E_PROJECT_WRITE](#e_project_write) | 1 | `rm`, `pull`, `target rebind`, `add` or `blueprint upgrade` could not write the project files; they were put back |
 | [E_PROTECTED_SAVED_PLAN](#e_protected_saved_plan) | 4 | `apply` without a plan file on a protected target, with no person at a terminal |
 | [E_PULL_INVALID](#e_pull_invalid) | 3 | The files `pull` merged would not validate, so nothing was written |
-| [E_RATE_LIMIT](#e_rate_limit) | 1, or 5 after `apply` wrote | HubSpot kept answering 429 after three retries |
+| [E_RATE_LIMIT](#e_rate_limit) | 1, or 5 after `apply` wrote | HubSpot kept answering 429 after the retries and waits Kalup allows |
 | [E_REBIND_STANDARD](#e_rebind_standard) | 4 | `target rebind` was pointed at an account that is not a test portal or sandbox |
 | [E_REFERENCE_DEFINITION](#e_reference_definition) | 3 | A property is neither managed nor a valid reference |
 | [E_RM_DEPENDENTS](#e_rm_dependents) | 3 | `rm` would take out a group or property other config still uses |
@@ -406,7 +406,7 @@ E_BLUEPRINT_UNKNOWN: acme/billing is not in hubspot/blueprints.lock.json, which 
 
 The apply would use more than half of the API calls HubSpot reports left today. Exit 1. Nothing was written.
 
-After it reads the portal, `kalup apply` estimates its calls: the reads it made, plus three per step that writes (a read before it, the write, a read-back). When HubSpot reports a daily figure and the estimate is more than half of it, apply stops, so that other apps on the portal keep room. With no daily figure it warns [`W_RATE_HEADERS`](#w_rate_headers) and goes on.
+After it reads the portal, `kalup apply` estimates its calls: the reads it made; per step that writes, a read before it, the write and every read-back poll the 60-second read-back window allows (13); per stage order write, a move and a read of the pipeline for each stage; and a margin of 10%, at least 5 calls, for waits and retries. When HubSpot reports a daily figure and the estimate is more than half of it, apply stops, so that other apps on the portal keep room. With no daily figure it warns [`W_RATE_HEADERS`](#w_rate_headers) and goes on.
 
 **Fix.** Apply after the daily limit resets at midnight in the portal's time zone, or split the change into smaller plans.
 
@@ -446,7 +446,7 @@ kalup.config.ts: E_CONFIG_EXISTS: kalup.config.ts already exists in /work/orchar
 
 The portal has used its daily HubSpot API limit. Exit 1.
 
-HubSpot answered 429 with the `DAILY` policy. Kalup does not retry it. Other apps on the portal share the same daily limit. On a Limits Tracking reading, `plan` records it as that reading's issue in `preflight.limits` and carries on. `kalup apply` stops before the write HubSpot refused, so that step and the rest do not run; exit 5 when earlier steps wrote.
+HubSpot answered 429 with the `DAILY` policy. Kalup does not retry it. Other apps on the portal share the same daily limit. On a Limits Tracking reading, `plan` records it as that reading's issue in `preflight.limits` and carries on. `kalup apply` stops before the write HubSpot refused, so that step and the rest do not run; exit 5 when earlier steps wrote. A read-back after a write that meets it stops polling at once, as one that meets a 401 or a 403 does, and the step is reported unverified or uncertain.
 
 **Fix.** Run the command again after the time in the fix. Kalup takes it as the next midnight in the portal's time zone.
 
@@ -659,6 +659,8 @@ In `pull`, a properties, groups or custom object schemas list answered 403 ([`E_
 In `compare`, a side did not read an object either side names (a 403, a snapshot taken before config named it, or a key `objects` lacks), or an address is unknown (a `lookup` override, or whitespace in its group name, [`W_UNADDRESSABLE_NAME`](#w_unaddressable_name)). `data` still holds the comparison, with `complete: false` and `ok: false`.
 
 In `apply`, the write key could not read a list (403) of an object the plan changes. Apply never writes on a partial read. In `state rebuild --write` and `target rebind`, the read missed something config names: a new state file would drop every entry there, created origins and agreed values included, so nothing was written and no prompt was shown. The read-only `state rebuild` still reports.
+
+In any command that reads the portal, a properties, groups, custom object schemas or pipelines list answered with `paging.next`. HubSpot documents these lists without pagination, so Kalup reads each in one request; a next page means items it never saw, which it will not take as absent. The command stops there.
 
 It comes last and names what was not read. It is never clean, so a CI job running `--exit-code` fails on it.
 
@@ -1115,11 +1117,11 @@ hubspot/objects/companies.ts:20: E_DUPLICATE_KEY: internal name 'plot_count' is 
 
 ### E_RATE_LIMIT
 
-HubSpot kept answering 429 after three retries. Exit 1, or 5 when `kalup apply` had already written.
+HubSpot kept answering 429 after three retries of a read, or more waits of one apply step than `limits.waits` allows. Exit 1, or 5 when `kalup apply` had already written.
 
-Kalup honours `Retry-After` up to 60 seconds, else backs off, and retries three times. `kalup apply` waits out a 429, 423 or 477 on a write three times, reading the resource again before each new attempt, then stops the run with that step not run.
+Kalup honours `Retry-After` up to 60 seconds. A 429 without it waits out HubSpot's rolling window, the `X-HubSpot-RateLimit-Interval-Milliseconds` header (10 seconds), and after any 429 no request goes until that window has moved on. Reads retry three times. `kalup apply` waits out a 429, 423 or 477 on a write up to `limits.waits` times per step (10 by default), reading the resource again before each new attempt, then stops the run with that step not run.
 
-**Fix.** Wait a minute and run the command again.
+**Fix.** Wait a minute and run the command again. When other apps keep the portal busy, raise `limits: { waits: 20 }` (0 to 50) in `kalup.config.ts`, at the top level or under `targets.<target>`, so apply waits longer before it stops.
 
 ```text
 E_RATE_LIMIT: HubSpot rate limit hit and 3 retries did not clear it. (docs: errors/E_RATE_LIMIT.md)
@@ -1197,7 +1199,7 @@ kalup.config.ts:6: E_SETTING_LEVEL: allowDestroy is not allowed in objects.compa
 
 A setting in kalup.config.ts has a value it does not allow. Exit 3.
 
-`mode` takes `'addon'` or `'takeover'`; `drift` and `adopt` take `'hold'` or `'overwrite'`; `yesLimit` takes an integer from 0 to 1000. Under `limits`, `headroom` takes `'warn'` or `'block'`, `records.cap` a positive integer and `records.warnAt` a share above 0 and at most 1. The fix names the nearest allowed value.
+`mode` takes `'addon'` or `'takeover'`; `drift` and `adopt` take `'hold'` or `'overwrite'`; `yesLimit` takes an integer from 0 to 1000. Under `limits`, `headroom` takes `'warn'` or `'block'`, `waits` an integer from 0 to 50, `records.cap` a positive integer and `records.warnAt` a share above 0 and at most 1. The fix names the nearest allowed value.
 
 `dir` takes a folder inside the project, relative to `kalup.config.ts`: not an absolute path, not one that leaves the project through `..`, and not the project directory itself.
 

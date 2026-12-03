@@ -425,19 +425,21 @@ test('the plan text shows a stage order by label, never by the IDs HubSpot assig
 })
 
 const stagePatch = /^\/crm\/pipelines\/2026-09\/deals\/orchard_sales\/stages\/[^/]+$/
+// A short rolling window, so the window each 429 fills frees within the test.
+const headers = { 'x-hubspot-ratelimit-interval-milliseconds': '20' }
 const rateLimited = {
   status: 'error',
   category: 'RATE_LIMITS',
   message: 'You have reached your ten_secondly_rolling limit.',
 }
 
-test('a stage move answered 429 every time is waited out three times, then the run stops with E_RATE_LIMIT', async () => {
+test('a stage move answered 429 every time is waited out maxWaits times, then the run stops with E_RATE_LIMIT', async () => {
   const sim = withPipelines({ deals: [live] })
-  sim.fault({ method: 'PATCH', path: stagePatch, action: { kind: 'status', status: 429, body: rateLimited } })
+  sim.fault({ method: 'PATCH', path: stagePatch, action: { kind: 'status', status: 429, body: rateLimited, headers } })
   const h = await harness(sim)
   h.deps.store.write(owned(), null)
   const plan = await planOn(sim, project(dealPipeline([last, first])), owned())
-  const applied = await executePlan(request(plan), h.deps)
+  const applied = await executePlan(request(plan), { ...h.deps, maxWaits: 3 })
   expect(applied.issues.map((i) => i.code)).toEqual(['E_RATE_LIMIT'])
   expect(sim.log.filter((r) => r.method === 'PATCH')).toHaveLength(4)
 })
@@ -465,7 +467,7 @@ test('a wait after a move landed stops the step stale, and the report says to pl
     method: 'PATCH',
     path: stagePatch,
     occurrence: 2,
-    action: { kind: 'status', status: 429, body: rateLimited },
+    action: { kind: 'status', status: 429, body: rateLimited, headers },
   })
   const h = await harness(sim)
   const state = owned()

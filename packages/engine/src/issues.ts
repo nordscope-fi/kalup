@@ -346,7 +346,7 @@ export const issues = {
     summary:
       'The apply would use more than half of the API calls HubSpot reports left today. Exit 1. Nothing was written.',
     when: [
-      'After it reads the portal, `kalup apply` estimates its calls: the reads it made, plus three per step that writes (a read before it, the write, a read-back). When HubSpot reports a daily figure and the estimate is more than half of it, apply stops, so that other apps on the portal keep room. With no daily figure it warns `W_RATE_HEADERS` and goes on.',
+      'After it reads the portal, `kalup apply` estimates its calls: the reads it made; per step that writes, a read before it, the write and every read-back poll the 60-second read-back window allows (13); per stage order write, a move and a read of the pipeline for each stage; and a margin of 10%, at least 5 calls, for waits and retries. When HubSpot reports a daily figure and the estimate is more than half of it, apply stops, so that other apps on the portal keep room. With no daily figure it warns `W_RATE_HEADERS` and goes on.',
     ],
     fix: [
       "Apply after the daily limit resets at midnight in the portal's time zone, or split the change into smaller plans.",
@@ -396,7 +396,7 @@ export const issues = {
     title: 'The portal used its daily API limit',
     summary: 'The portal has used its daily HubSpot API limit. Exit 1.',
     when: [
-      "HubSpot answered 429 with the `DAILY` policy. Kalup does not retry it. Other apps on the portal share the same daily limit. On a Limits Tracking reading, `plan` records it as that reading's issue in `preflight.limits` and carries on. `kalup apply` stops before the write HubSpot refused, so that step and the rest do not run; exit 5 when earlier steps wrote.",
+      "HubSpot answered 429 with the `DAILY` policy. Kalup does not retry it. Other apps on the portal share the same daily limit. On a Limits Tracking reading, `plan` records it as that reading's issue in `preflight.limits` and carries on. `kalup apply` stops before the write HubSpot refused, so that step and the rest do not run; exit 5 when earlier steps wrote. A read-back after a write that meets it stops polling at once, as one that meets a 401 or a 403 does, and the step is reported unverified or uncertain.",
     ],
     fix: [
       "Run the command again after the time in the fix. Kalup takes it as the next midnight in the portal's time zone.",
@@ -614,13 +614,14 @@ export const issues = {
   },
   E_INCOMPLETE: {
     exit: '1',
-    title: '`pull`, `compare`, `apply`, `state rebuild --write` or `target rebind` could not read everything it needed',
+    title: 'A command could not read everything it needed',
     summary:
       'A command could not read all it needed. Exit 1, whatever the flags: with or without `--check`, `--exit-code` or `--discover`.',
     when: [
       'In `pull`, a properties, groups or custom object schemas list answered 403 (`E_SCOPE`). The object behind it was skipped: nothing on it was compared, reported missing or written. A refused schemas list skips every custom object. The objects read in full are still merged and, without `--check`, written.',
       'In `compare`, a side did not read an object either side names (a 403, a snapshot taken before config named it, or a key `objects` lacks), or an address is unknown (a `lookup` override, or whitespace in its group name, `W_UNADDRESSABLE_NAME`). `data` still holds the comparison, with `complete: false` and `ok: false`.',
       'In `apply`, the write key could not read a list (403) of an object the plan changes. Apply never writes on a partial read. In `state rebuild --write` and `target rebind`, the read missed something config names: a new state file would drop every entry there, created origins and agreed values included, so nothing was written and no prompt was shown. The read-only `state rebuild` still reports.',
+      'In any command that reads the portal, a properties, groups, custom object schemas or pipelines list answered with `paging.next`. HubSpot documents these lists without pagination, so Kalup reads each in one request; a next page means items it never saw, which it will not take as absent. The command stops there.',
       'It comes last and names what was not read. It is never clean, so a CI job running `--exit-code` fails on it.',
     ],
     fix: [
@@ -1169,12 +1170,15 @@ export const issues = {
   },
   E_RATE_LIMIT: {
     exit: '1, or 5 after `apply` wrote',
-    title: 'HubSpot kept answering 429 after three retries',
-    summary: 'HubSpot kept answering 429 after three retries. Exit 1, or 5 when `kalup apply` had already written.',
+    title: 'HubSpot kept answering 429 after the retries and waits Kalup allows',
+    summary:
+      'HubSpot kept answering 429 after three retries of a read, or more waits of one apply step than `limits.waits` allows. Exit 1, or 5 when `kalup apply` had already written.',
     when: [
-      'Kalup honours `Retry-After` up to 60 seconds, else backs off, and retries three times. `kalup apply` waits out a 429, 423 or 477 on a write three times, reading the resource again before each new attempt, then stops the run with that step not run.',
+      "Kalup honours `Retry-After` up to 60 seconds. A 429 without it waits out HubSpot's rolling window, the `X-HubSpot-RateLimit-Interval-Milliseconds` header (10 seconds), and after any 429 no request goes until that window has moved on. Reads retry three times. `kalup apply` waits out a 429, 423 or 477 on a write up to `limits.waits` times per step (10 by default), reading the resource again before each new attempt, then stops the run with that step not run.",
     ],
-    fix: ['Wait a minute and run the command again.'],
+    fix: [
+      'Wait a minute and run the command again. When other apps keep the portal busy, raise `limits: { waits: 20 }` (0 to 50) in `kalup.config.ts`, at the top level or under `targets.<target>`, so apply waits longer before it stops.',
+    ],
     example: {
       output: ['E_RATE_LIMIT: HubSpot rate limit hit and 3 retries did not clear it. (docs: errors/E_RATE_LIMIT.md)'],
     },
@@ -1265,7 +1269,7 @@ export const issues = {
     title: 'A kalup.config.ts setting has a value it does not allow',
     summary: 'A setting in kalup.config.ts has a value it does not allow. Exit 3.',
     when: [
-      "`mode` takes `'addon'` or `'takeover'`; `drift` and `adopt` take `'hold'` or `'overwrite'`; `yesLimit` takes an integer from 0 to 1000. Under `limits`, `headroom` takes `'warn'` or `'block'`, `records.cap` a positive integer and `records.warnAt` a share above 0 and at most 1. The fix names the nearest allowed value.",
+      "`mode` takes `'addon'` or `'takeover'`; `drift` and `adopt` take `'hold'` or `'overwrite'`; `yesLimit` takes an integer from 0 to 1000. Under `limits`, `headroom` takes `'warn'` or `'block'`, `waits` an integer from 0 to 50, `records.cap` a positive integer and `records.warnAt` a share above 0 and at most 1. The fix names the nearest allowed value.",
       '`dir` takes a folder inside the project, relative to `kalup.config.ts`: not an absolute path, not one that leaves the project through `..`, and not the project directory itself.',
       '`validate` also reports a name that `include` and `exclude` of one object both list, and a `targets.<target>.objects` key that `objects` does not declare.',
     ],

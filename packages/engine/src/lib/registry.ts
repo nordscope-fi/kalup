@@ -44,6 +44,11 @@ export interface Endpoint {
   method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
   path: string
   tag: Tag
+  /**
+   * A list the reference documents without pagination. An answer that carries `paging.next` anyway is E_INCOMPLETE:
+   * the items after it were never read, so their absence proves nothing.
+   */
+  unpaged?: true
 }
 
 export interface RegistryRow {
@@ -74,7 +79,7 @@ export const registry = {
     tier: 'any',
     limitKey: 'custom-properties',
     paths: {
-      list: { method: 'GET', path: '/crm/properties/2026-09/{objectType}', tag: 'read' },
+      list: { method: 'GET', path: '/crm/properties/2026-09/{objectType}', tag: 'read', unpaged: true },
       read: { method: 'GET', path: '/crm/properties/2026-09/{objectType}/{name}', tag: 'read' },
       create: { method: 'POST', path: '/crm/properties/2026-09/{objectType}', tag: 'write' },
       update: { method: 'PATCH', path: '/crm/properties/2026-09/{objectType}/{name}', tag: 'write' },
@@ -92,7 +97,7 @@ export const registry = {
     scopes: { read: ['crm.schemas.{object}.read'], write: ['crm.schemas.{object}.write'] },
     tier: 'any',
     paths: {
-      list: { method: 'GET', path: '/crm/properties/2026-09/{objectType}/groups', tag: 'read' },
+      list: { method: 'GET', path: '/crm/properties/2026-09/{objectType}/groups', tag: 'read', unpaged: true },
       create: { method: 'POST', path: '/crm/properties/2026-09/{objectType}/groups', tag: 'write' },
       update: { method: 'PATCH', path: '/crm/properties/2026-09/{objectType}/groups/{name}', tag: 'write' },
       delete: { method: 'DELETE', path: '/crm/properties/2026-09/{objectType}/groups/{name}', tag: 'write' },
@@ -110,7 +115,7 @@ export const registry = {
     tier: { sales: 'enterprise', marketing: 'enterprise', service: 'enterprise', ops: 'enterprise' },
     limitKey: 'custom-object-types',
     paths: {
-      list: { method: 'GET', path: '/crm-object-schemas/2026-09/schemas', tag: 'read' },
+      list: { method: 'GET', path: '/crm-object-schemas/2026-09/schemas', tag: 'read', unpaged: true },
       read: { method: 'GET', path: '/crm-object-schemas/2026-09/schemas/{objectType}', tag: 'read' },
       create: { method: 'POST', path: '/crm-object-schemas/2026-09/schemas', tag: 'write' },
       update: { method: 'PATCH', path: '/crm-object-schemas/2026-09/schemas/{objectType}', tag: 'write' },
@@ -132,7 +137,7 @@ export const registry = {
     tier: 'any',
     limitKey: 'pipelines',
     paths: {
-      list: { method: 'GET', path: '/crm/pipelines/2026-09/{objectType}', tag: 'read' },
+      list: { method: 'GET', path: '/crm/pipelines/2026-09/{objectType}', tag: 'read', unpaged: true },
       read: { method: 'GET', path: '/crm/pipelines/2026-09/{objectType}/{pipelineId}', tag: 'read' },
       create: { method: 'POST', path: '/crm/pipelines/2026-09/{objectType}', tag: 'write' },
       update: { method: 'PATCH', path: '/crm/pipelines/2026-09/{objectType}/{pipelineId}', tag: 'write' },

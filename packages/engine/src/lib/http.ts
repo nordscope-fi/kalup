@@ -33,7 +33,7 @@ export const defaultTimeoutMs = 30_000
 const maxRetryAfterMs = 60_000
 /** HubSpot's error handling page: "Locks will last for 2 seconds". */
 const lockWaitMs = 2000
-/** A 429 or 477 that names no Retry-After. */
+/** A 429 or 477 that names neither a Retry-After nor the rate-limit window. */
 const defaultWaitMs = 1000
 const fallback = { capacity: 8, intervalMs: 1000 }
 const fallbackWarning = 'HubSpot sent no rate-limit headers. Sending at most 8 requests per second.'
@@ -89,12 +89,23 @@ export const MILESTONE_3_WRITES: readonly WriteRoute[] = [
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>
 
-/** The pacing of one portal's requests and the daily figure its answers report. Clients of one portal share one. */
+/**
+ * The pacing of one portal's requests and the daily figure its answers report. Clients of one portal share one.
+ * HubSpot counts its burst limit over a rolling window (X-HubSpot-RateLimit-Interval-Milliseconds, 10 s), so the
+ * bucket keeps the time of each request in the window and lets one more go only when the window holds fewer than the
+ * maximum: a slot frees a whole window after the request that took it, never earlier.
+ *   https://developers.hubspot.com/docs/developer-tooling/platform/usage-guidelines
+ */
 export interface Bucket {
   /** From X-HubSpot-RateLimit-Daily-Remaining on any answer, or null while no answer reported it. */
   dailyRemaining: number | null
-  /** Follows the rate-limit headers of an answer. The first answer without them warns, once per bucket. */
+  /**
+   * Follows the rate-limit headers of an answer: the window, the maximum, and as used every slot HubSpot counts that
+   * the bucket does not know of, from now. The first answer without them warns, once per bucket.
+   */
   observe: (headers: Headers, warn: (message: string) => void) => void
+  /** A 429: once an answer named HubSpot's window, the window counts as full from now. */
+  saturate: () => void
   /** Waits until a request may go. */
   take: () => Promise<void>
 }
@@ -235,11 +246,15 @@ function readClient(options: HttpOptions): {
       timeoutMs,
       timeZone: client.timeZone,
       scope: requestScope(req.type, req.params, 'read'),
+      unpaged: endpoint.unpaged === true,
     }
     await bucket.take()
     const answer = await exchange(fetch, url.toString(), init, timeoutMs, key)
     if (answer.kind === 'answered') {
       bucket.observe(answer.headers, warn)
+      if (answer.status === 429) {
+        bucket.saturate()
+      }
     }
     const step = readStep(answer, attempt, context)
     if (step.kind === 'done') {
@@ -303,6 +318,9 @@ export function createWriteHttp(options: WriteHttpOptions): WriteHttpClient {
       return { kind: 'uncertain', reason: answer.kind }
     }
     bucket.observe(answer.headers, warn)
+    if (answer.status === 429) {
+      bucket.saturate()
+    }
     const scope = requestScope(req.type, req.params, 'write')
     return outcomeOf(answer, { method: endpoint.method, path: url.pathname, key, scope, timeZone: client.timeZone })
   }
@@ -310,7 +328,6 @@ export function createWriteHttp(options: WriteHttpOptions): WriteHttpClient {
   return Object.assign(client, { readOnce, send })
 }
 
-/** A token bucket at 8 requests per second until HubSpot's rate-limit headers say otherwise. */
 /**
  * A read whose 403 is an answer, not a failure: undefined, with HubSpot's issues reported. Anything else propagates.
  * The read's gaps and the association read both build on it.
@@ -327,46 +344,93 @@ export async function unlessForbidden<T>(read: () => Promise<T>, issues: Issue[]
   }
 }
 
+// The burst headers. Only a Remaining header that is there and a count says how full the window is: Number of a
+// missing or empty header is 0, which would read as a full window.
+function windowOf(headers: Headers): { interval: number; max: number; remaining: number | undefined } {
+  const left = headers.get(rateHeaders.remaining)?.trim() ?? ''
+  return {
+    max: Number(headers.get(rateHeaders.max)),
+    interval: Number(headers.get(rateHeaders.interval)),
+    remaining: COUNT.test(left) ? Number(left) : undefined,
+  }
+}
+
+/**
+ * A rolling-window bucket at 8 requests per second until HubSpot's rate-limit headers say otherwise. A slot frees one
+ * window after the request that took it.
+ */
 export function createBucket(): Bucket {
   let { capacity, intervalMs } = fallback
-  let tokens = capacity
-  let last = Date.now()
+  // When each slot the window holds frees, earliest first: a whole window after the request that took it.
+  const held: number[] = []
   let informed = false
+  // Whether an answer named HubSpot's window. Until one does the window is the fallback's guess, and a 429 fills it not.
+  let known = false
 
-  function refill(): void {
+  function prune(now: number): void {
+    while (held.length > 0 && (held[0] as number) <= now) {
+      held.shift()
+    }
+  }
+
+  function hold(at: number): void {
+    const frees = at + intervalMs
+    const index = held.findIndex((t) => t > frees)
+    held.splice(index === -1 ? held.length : index, 0, frees)
+  }
+
+  // Counts the window as holding `used` requests: the ones it lacks went out now.
+  function fill(used: number): void {
     const now = Date.now()
-    tokens = Math.min(capacity, tokens + ((now - last) * capacity) / intervalMs)
-    last = now
+    prune(now)
+    while (held.length < Math.min(used, capacity)) {
+      hold(now)
+    }
   }
 
   const bucket: Bucket = {
     dailyRemaining: null,
     async take(): Promise<void> {
-      refill()
-      while (tokens < 1) {
-        // biome-ignore lint/performance/noAwaitInLoops: requests to HubSpot are paced on purpose, a caller waits here until the rate-limit bucket refills
-        await sleep(Math.ceil(((1 - tokens) * intervalMs) / capacity))
-        refill()
+      prune(Date.now())
+      while (held.length >= capacity) {
+        // The slot that frees first once the window holds one fewer than the maximum.
+        const frees = held.at(-capacity) as number
+        // biome-ignore lint/performance/noAwaitInLoops: requests to HubSpot are paced on purpose, a caller waits here until the rolling window frees a slot
+        await sleep(Math.max(1, frees - Date.now()))
+        prune(Date.now())
       }
-      tokens -= 1
+      hold(Date.now())
     },
     observe(headers, warn): void {
       const daily = headers.get(rateHeaders.daily)?.trim() ?? ''
       if (COUNT.test(daily) && Number.isSafeInteger(Number(daily))) {
         bucket.dailyRemaining = Number(daily)
       }
-      const max = Number(headers.get(rateHeaders.max))
-      const remaining = Number(headers.get(rateHeaders.remaining))
-      const interval = Number(headers.get(rateHeaders.interval))
-      if (max > 0 && interval > 0 && Number.isFinite(remaining)) {
+      const { max, interval, remaining } = windowOf(headers)
+      if (max > 0 && interval > 0) {
+        if (!known) {
+          // The slots taken before HubSpot named its window free a whole window of its after their requests.
+          for (const [i, frees] of held.entries()) {
+            held[i] = frees - intervalMs + interval
+          }
+        }
         capacity = max
         intervalMs = interval
-        tokens = remaining
-        last = Date.now()
+        if (remaining !== undefined) {
+          fill(max - remaining)
+        }
         informed = true
+        known = true
       } else if (!informed) {
         informed = true
         warn(fallbackWarning)
+      }
+    },
+    saturate(): void {
+      if (known) {
+        // Every slot frees a whole window from now, the ones held before the 429 included.
+        held.length = 0
+        fill(capacity)
       }
     },
   }
@@ -480,6 +544,8 @@ interface ReadContext {
   scope: string | undefined
   timeoutMs: number
   timeZone: string
+  /** The registry marks the path an unpaged list. */
+  unpaged: boolean
 }
 
 type ReadStep = { kind: 'done'; value: unknown } | { kind: 'retry'; waitMs: number }
@@ -497,7 +563,11 @@ function readStep(answer: Exchange, attempt: number, context: ReadContext): Read
   }
   const { status } = answer
   if (status >= 200 && status < 300) {
-    return { kind: 'done', value: status === 204 ? undefined : readJson(answer, method, path, key) }
+    const value = status === 204 ? undefined : readJson(answer, method, path, key)
+    if (context.unpaged && hasNextPage(value)) {
+      throw incomplete(method, path)
+    }
+    return { kind: 'done', value }
   }
   const body = errorBody(answer.text, key)
   if (status === 429 && body.policyName === 'DAILY') {
@@ -509,10 +579,29 @@ function readStep(answer: Exchange, attempt: number, context: ReadContext): Read
     } satisfies Issue
     throw new HubSpotApiError(issue, status, body, retryAfter)
   }
-  if ((status === 429 || status >= 500) && retry) {
+  if (status === 429 && retry) {
+    return { kind: 'retry', waitMs: retryAfterMs(answer.headers) ?? windowMs(answer.headers) ?? backoff(attempt) }
+  }
+  if (status >= 500 && retry) {
     return { kind: 'retry', waitMs: retryAfterMs(answer.headers) ?? backoff(attempt) }
   }
   throw new HubSpotApiError(issueOf(status, body, method, path, key, context.scope), status, body)
+}
+
+// A list body whose paging names a next page: HubSpot holds items this read never saw.
+function hasNextPage(body: unknown): boolean {
+  const paging = (body as { paging?: { next?: unknown } } | null | undefined)?.paging
+  return typeof paging === 'object' && paging !== null && paging.next !== undefined && paging.next !== null
+}
+
+// E_INCOMPLETE for a list the registry reads unpaged that answered with a next page. Nothing that read saw counts as
+// the whole list, so the command stops rather than take the items past the page as absent.
+function incomplete(method: string, path: string): KalupError {
+  return new KalupError({
+    code: 'E_INCOMPLETE',
+    message: `${method} ${path} answered with a next page, and Kalup reads this list in one request: the items past the first page were not read, so nothing was compared or written on them`,
+    fix: 'this list was documented without pagination, so HubSpot may have changed it; report it to the Kalup maintainers with the command you ran',
+  })
 }
 
 // E_UNREACHABLE after the retries. The cause is not kept.
@@ -551,7 +640,9 @@ function outcomeOf(answer: Answered, context: OutcomeContext): SendOutcome {
   if (status === 429) {
     const daily = body.policyName === 'DAILY'
     const midnight = Date.parse(portalMidnight(new Date(), context.timeZone))
-    const waitMs = daily ? Math.max(0, midnight - Date.now()) : (retryAfterMs(headers) ?? defaultWaitMs)
+    const waitMs = daily
+      ? Math.max(0, midnight - Date.now())
+      : (retryAfterMs(headers) ?? windowMs(headers) ?? defaultWaitMs)
     return { kind: 'wait', status, daily, waitMs }
   }
   if (status === 423) {
@@ -590,6 +681,13 @@ function rejectedOf(status: number, body: ErrorBody, context: OutcomeContext): S
 function retryAfterMs(headers: Headers): number | undefined {
   const seconds = Number(headers.get('retry-after'))
   return seconds > 0 ? Math.min(seconds * 1000, maxRetryAfterMs) : undefined
+}
+
+// A 429 without Retry-After waits out HubSpot's rolling window, X-HubSpot-RateLimit-Interval-Milliseconds, capped as
+// Retry-After is. HubSpot documents no Retry-After on a 429 (usage guidelines).
+function windowMs(headers: Headers): number | undefined {
+  const ms = Number(headers.get(rateHeaders.interval))
+  return ms > 0 ? Math.min(ms, maxRetryAfterMs) : undefined
 }
 
 function backoff(attempt: number): number {

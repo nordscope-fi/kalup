@@ -77,6 +77,7 @@ const credentials = {
 
 const targetLimits = {
   headroom: 'block',
+  waits: 20,
   records: { cap: 25_000, warnAt: 0.9 },
 } satisfies Required<NonNullable<Target['limits']>>
 
@@ -113,7 +114,7 @@ const config = {
   prefix: 'orch_',
   defaultTarget: 'sandbox',
   mode: 'takeover',
-  limits: { headroom: 'warn' },
+  limits: { headroom: 'warn', waits: 5 },
   objects: { companies: scope },
   targets: { sandbox: target },
 } satisfies Required<KalupConfig>

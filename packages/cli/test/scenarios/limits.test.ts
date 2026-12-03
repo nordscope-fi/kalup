@@ -1,11 +1,27 @@
-// Scenario: the limits settings. `limits: { headroom: 'block' }` blocks the creates past a limit's room in address
-// order where the default only warns; `limits: { records: { cap } }` has plan and status count the portal's records
-// against the cap and warn near it, never blocking a configuration write.
+// Scenario: the limits settings and HubSpot's limits. `limits: { headroom: 'block' }` blocks the creates past a limit's
+// room in address order where the default only warns; `limits: { records: { cap } }` has plan and status count the
+// portal's records against the cap and warn near it, never blocking a configuration write; `limits: { waits }` caps the
+// rate-limit waits of one apply step. A list HubSpot pages stops the command with E_INCOMPLETE, a read-back that meets
+// a missing scope stops at once, and the daily budget counts the read-back polls.
 import type { Plan } from '@kalup/engine'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { fault } from '../../../engine/test/support/portal-sim.js'
 import type { StatusData } from '../../src/commands/status.js'
 import { cli, parseEnvelope } from '../../src/commands/testing.js'
-import { configFile, edit, environment, HIVE_COUNT, HONEY_GRADE, honeyGrade, portal, project } from './harness.js'
+import {
+  apply,
+  companies,
+  configFile,
+  edit,
+  environment,
+  HIVE_COUNT,
+  HONEY_GRADE,
+  honeyGrade,
+  onFakeTime,
+  portal,
+  project,
+  savePlan,
+} from './harness.js'
 
 beforeEach(() => {
   environment()
@@ -122,4 +138,65 @@ test('a record cap has plan and status count the records and warn W_RECORD_CAP f
   edit(dir, configFile, '{ records: { cap: 25000 } }', '{ records: { cap: 250000, warnAt: 0.9 } }')
   const quiet = parseEnvelope<Plan>((await cli(dir, 'plan', '--json')).stdout)
   expect(quiet.issues.map((i) => i.code)).not.toContain('W_RECORD_CAP')
+})
+
+const secondly = {
+  status: 'error',
+  policyName: 'TEN_SECONDLY_ROLLING',
+  message: 'You have reached your ten secondly limit.',
+}
+
+test('limits.waits caps how often one apply step waits out a 429 before the run stops with E_RATE_LIMIT', async () => {
+  const sim = portal()
+  const dir = project()
+  limitsOn(dir, '{ waits: 1 }')
+  await savePlan(dir)
+  sim.fault({ method: 'POST', path: companies, action: fault.status(429, secondly) })
+  const out = await onFakeTime(() => apply(dir, 'plan.json', '--yes', '--json'))
+  // The group create before it landed, so the run exits partial.
+  expect(out.exitCode).toBe(5)
+  expect(out.data?.steps.map((s) => s.outcome)).toEqual(['done', 'not-run'])
+  expect(out.issues.find((i) => i.code === 'E_RATE_LIMIT')).toMatchObject({
+    message: expect.stringContaining('asked to wait 2 times'),
+    fix: expect.stringContaining('limits: { waits }'),
+  })
+  // The property create's first attempt, then one more after its one wait.
+  expect(sim.log.filter((r) => r.method === 'POST' && r.status === 429)).toHaveLength(2)
+})
+
+test('a properties list that answers with a next page stops plan and pull with E_INCOMPLETE, writing nothing', async () => {
+  const sim = portal()
+  const dir = project()
+  const paged = { results: [], paging: { next: { after: 'MTAw', link: '?after=MTAw' } } }
+  sim.fault({ method: 'GET', path: companies, action: fault.status(200, paged) })
+  for (const command of ['plan', 'pull']) {
+    // biome-ignore lint/performance/noAwaitInLoops: one command after the other against one simulator
+    const out = await cli(dir, command, '--json')
+    expect(out.exitCode).toBe(1)
+    expect(parseEnvelope(out.stdout).issues.map((i) => i.code)).toContain('E_INCOMPLETE')
+  }
+  expect(sim.writes()).toEqual([])
+})
+
+test('a read-back that meets a missing scope stops at once, and the step is reported unverified', async () => {
+  const sim = portal()
+  const dir = project()
+  await savePlan(dir)
+  const scope = { status: 'error', category: 'MISSING_SCOPES', message: 'This app lacks crm.schemas.companies.read.' }
+  // The first read of hive_count is the one before the create; the second is the read-back.
+  sim.fault({ method: 'GET', path: `${companies}/hive_count`, occurrence: 2, action: fault.status(403, scope) })
+  const out = await onFakeTime(() => apply(dir, 'plan.json', '--yes', '--json'))
+  expect(out.exitCode).toBe(5)
+  expect(out.codes).toEqual(expect.arrayContaining(['W_UNVERIFIED', 'E_SCOPE']))
+  expect(sim.log.filter((r) => r.path === `${companies}/hive_count`)).toHaveLength(2)
+})
+
+test('the daily budget counts every read-back poll, so a plan that fit three calls a write now stops with E_BUDGET', async () => {
+  const sim = portal({ dailyRemaining: 60 })
+  const dir = project()
+  await savePlan(dir)
+  const out = await apply(dir, 'plan.json', '--yes', '--json')
+  expect(out.exitCode).toBe(1)
+  expect(out.codes).toEqual(['E_BUDGET'])
+  expect(sim.writes()).toEqual([])
 })

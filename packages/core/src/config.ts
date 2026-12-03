@@ -152,8 +152,8 @@ interface Credential {
 }
 
 /**
- * How plan weighs its creates against HubSpot's Limits Tracking readings. At the top level for every target; a
- * target's own `limits` wins field by field.
+ * How plan weighs its creates against HubSpot's Limits Tracking readings, and how long apply waits out HubSpot's rate
+ * limit. At the top level for every target; a target's own `limits` wins field by field.
  */
 export interface Limits {
   /**
@@ -163,6 +163,12 @@ export interface Limits {
    * @default 'warn'
    */
   headroom?: 'warn' | 'block'
+  /**
+   * How many times apply waits out a rate limit, a lock or HubSpot's 477 for one step before it stops with
+   * `E_RATE_LIMIT`. An integer from 0 to 50.
+   * @default 10
+   */
+  waits?: number
 }
 
 /** A target's `limits`: the shared fields, and the record cap of the portal's subscription. */
@@ -222,7 +228,7 @@ export interface Target {
    */
   drift?: 'hold' | 'overwrite'
   /**
-   * Limit checks and the record cap on this target. Each field stated wins over the top-level `limits`.
+   * Limit checks, rate-limit waits and the record cap on this target. Each field stated wins over the top-level `limits`.
    * @default the top-level limits
    */
   limits?: TargetLimits
@@ -271,8 +277,8 @@ export interface KalupConfig {
    */
   dir?: string
   /**
-   * Limit checks for every target, unless a target states its own.
-   * @default { headroom: 'warn' }
+   * Limit checks and rate-limit waits for every target, unless a target states its own.
+   * @default { headroom: 'warn', waits: 10 }
    */
   limits?: Limits
   /**

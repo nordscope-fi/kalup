@@ -54,7 +54,7 @@ const targetKeys = every<Target>()([
 ])
 const targetObjectKeys = every<TargetObject>()(['mode'])
 type TargetLimits = NonNullable<Target['limits']>
-const limitKeys = every<TargetLimits>()(['headroom', 'records'])
+const limitKeys = every<TargetLimits>()(['headroom', 'waits', 'records'])
 const recordKeys = every<NonNullable<TargetLimits['records']>>()(['cap', 'warnAt'])
 const credentialKeys = every<NonNullable<Target['credentials']>>()(['read', 'write'])
 const overrideKeys = every<Override>()(['skip', 'name', 'definition', 'lookup'])

@@ -2,6 +2,8 @@
 // defaults filled in. Like `mode`, they stay in kalup.config.ts and never enter the IR.
 import type { ConfigFile } from '../grammar/types.js'
 
+/** How many times apply waits out a rate limit, a lock or a 477 for one step, unless the config says otherwise. */
+export const DEFAULT_WAITS = 10
 /** The share of the record cap from which plan and status warn, unless the target says otherwise. */
 export const DEFAULT_WARN_AT = 0.8
 
@@ -10,6 +12,8 @@ export interface LimitSettings {
   headroom: 'warn' | 'block'
   /** The record cap of the portal's subscription, when the target states one. */
   records?: { cap: number; warnAt: number }
+  /** How many waits apply allows one step. */
+  waits: number
 }
 
 /** The effective limits settings of `target`. */
@@ -19,6 +23,7 @@ export function limitSettings(config: Pick<ConfigFile, 'limits' | 'targets'>, ta
   const { records } = own
   return {
     headroom: own.headroom ?? top.headroom ?? 'warn',
+    waits: own.waits ?? top.waits ?? DEFAULT_WAITS,
     ...(records ? { records: { cap: records.cap, warnAt: records.warnAt ?? DEFAULT_WARN_AT } } : {}),
   }
 }

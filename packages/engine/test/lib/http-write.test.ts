@@ -138,6 +138,14 @@ test.each([
   ['a 429 with Retry-After', 429, fixture('errors/rate-limit-secondly.json'), { 'retry-after': '5' }, false, 5000],
   ['a 429 without Retry-After', 429, fixture('errors/rate-limit-secondly.json'), {}, false, 1000],
   [
+    'a 429 without Retry-After, for the rolling window HubSpot names',
+    429,
+    fixture('errors/rate-limit-secondly.json'),
+    { 'x-hubspot-ratelimit-interval-milliseconds': '10000' },
+    false,
+    10_000,
+  ],
+  [
     'a 429 with a Retry-After over the cap',
     429,
     fixture('errors/rate-limit-secondly.json'),

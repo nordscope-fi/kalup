@@ -10,6 +10,8 @@ In `compare`, a side did not read an object either side names (a 403, a snapshot
 
 In `apply`, the write key could not read a list (403) of an object the plan changes. Apply never writes on a partial read. In `state rebuild --write` and `target rebind`, the read missed something config names: a new state file would drop every entry there, created origins and agreed values included, so nothing was written and no prompt was shown. The read-only `state rebuild` still reports.
 
+In any command that reads the portal, a properties, groups, custom object schemas or pipelines list answered with `paging.next`. HubSpot documents these lists without pagination, so Kalup reads each in one request; a next page means items it never saw, which it will not take as absent. The command stops there.
+
 It comes last and names what was not read. It is never clean, so a CI job running `--exit-code` fails on it.
 
 ## Fix

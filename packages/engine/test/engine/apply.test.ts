@@ -562,17 +562,26 @@ test('a PATCH that timed out after HubSpot applied it settles on positive eviden
   expect(stateOf(h).resources[soilPh]?.base).toMatchObject({ label: 'Soil acidity' })
 })
 
-test('a rate limit is waited out three times, then the run stops with the step not run', async () => {
+test('a rate limit is waited out limits.waits times, 10 by default, then the run stops with the step not run', async () => {
   const { sim, h } = await appliedPortal()
   const plan = await planOn(sim, loadProject([relabel]), owned())
   sim.fault({ method: 'PATCH', path: `${companies}/soil_ph`, action: fault.status(423, { message: 'Locked' }) })
   const applied = await executePlan(request(plan), h.deps)
   expect(applied.exitCode).toBe(1)
   expect(applied.data.steps[0]).toMatchObject({ outcome: 'not-run', issue: 'E_RATE_LIMIT' })
-  expect(sim.writes().length).toBe(4)
-  expect(h.slept).toEqual([2000, 2000, 2000])
+  expect(applied.issues.find((i) => i.code === 'E_RATE_LIMIT')?.message).toContain('asked to wait 11 times')
+  expect(sim.writes().length).toBe(11)
+  expect(h.slept).toEqual(Array.from({ length: 10 }, () => 2000))
   // Each attempt read the property again before it wrote.
-  expect(sent(sim).filter((line) => line === `GET ${companies}/soil_ph`).length).toBe(4)
+  expect(sent(sim).filter((line) => line === `GET ${companies}/soil_ph`).length).toBe(11)
+
+  const again = await appliedPortal()
+  const fewer = await planOn(again.sim, loadProject([relabel]), owned())
+  again.sim.fault({ method: 'PATCH', path: `${companies}/soil_ph`, action: fault.status(423, { message: 'Locked' }) })
+  const stopped = await executePlan(request(fewer), { ...again.h.deps, maxWaits: 2 })
+  expect(stopped.data.steps[0]).toMatchObject({ outcome: 'not-run', issue: 'E_RATE_LIMIT' })
+  expect(again.sim.writes().length).toBe(3)
+  expect(again.h.slept).toEqual([2000, 2000])
 })
 
 test("a dependent create's 400 is tried again after a new read, within the deadline; an independent one is not", async () => {
@@ -779,4 +788,23 @@ test('a read HubSpot answers 503 is tried again by the executor: every attempt j
   await expect(executePlan(request(plan), oh.deps)).rejects.toMatchObject({ issues: [{ code: 'E_CANCELLED' }] })
   expect(sent(other, from).filter((line) => line === `GET ${groups}`)).toEqual([`GET ${groups}`])
   expect(other.writes()).toEqual([])
+})
+
+test.each([
+  ['a missing scope', 403, { status: 'error', category: 'MISSING_SCOPES', message: 'no scope' }, 'E_SCOPE'],
+  ['a refused key', 401, { status: 'error', category: 'INVALID_AUTHENTICATION', message: 'expired' }, 'E_AUTH'],
+  ['the daily limit', 429, { status: 'error', policyName: 'DAILY', message: 'daily limit' }, 'E_DAILY_LIMIT'],
+])('a read-back that meets %s stops at once instead of polling until the deadline', async (_, status, body, code) => {
+  const { sim, h } = await appliedPortal()
+  const plan = await planOn(sim, loadProject([relabel]), owned())
+  // The first read of soil_ph is the one before the PATCH; the second is the read-back.
+  sim.fault({ method: 'GET', path: `${companies}/soil_ph`, occurrence: 2, action: fault.status(status, body) })
+  const from = sim.log.length
+  const applied = await executePlan(request(plan), h.deps)
+  expect(applied.exitCode).toBe(5)
+  expect(applied.data.steps).toMatchObject([{ id: 's1', outcome: 'unverified', issue: 'W_UNVERIFIED' }])
+  expect(applied.issues.map((i) => i.code)).toEqual(expect.arrayContaining(['W_UNVERIFIED', code]))
+  expect(applied.issues.find((i) => i.code === 'W_UNVERIFIED')?.message).toContain(`the read-back stopped on ${code}`)
+  expect(sent(sim, from).filter((line) => line === `GET ${companies}/soil_ph`)).toHaveLength(2)
+  expect(h.slept).toEqual([])
 })

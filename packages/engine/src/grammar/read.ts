@@ -523,9 +523,9 @@ const share: Parse<number> = (s, path) => {
   )
 }
 
-// limits: how plan weighs creates against HubSpot's limits. The record cap is the subscription's, so it belongs to one
-// portal: only a target states it.
-const limitFields = { headroom: setting('warn', 'block') }
+// limits: how plan weighs creates against HubSpot's limits and how long apply waits out its rate limit. The record
+// cap is the subscription's, so it belongs to one portal: only a target states it.
+const limitFields = { headroom: setting('warn', 'block'), waits: integer('waits', 0, 50, 10) }
 const recordCap = shape({ cap: integer('cap', 1, 1_000_000_000, 25_000), warnAt: share }, ['cap'])
 const topLimits = shape(limitFields, [], (key) =>
   key === 'records'

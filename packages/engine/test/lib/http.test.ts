@@ -120,6 +120,38 @@ test('429 without Retry-After backs off exponentially', async () => {
   await expect(pending).resolves.toEqual({ results: [] })
 })
 
+test('a 429 without Retry-After waits out the rolling window HubSpot names instead of backing off', async () => {
+  const window = { 'x-hubspot-ratelimit-interval-milliseconds': '3000' }
+  const { fetch, calls } = fakeFetch(
+    jsonResponse(429, fixture('errors/rate-limit-secondly.json'), window),
+    jsonResponse(200, { results: [] }),
+  )
+  const pending = client(fetch).request(list)
+  await vi.advanceTimersByTimeAsync(2999)
+  expect(calls).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(calls).toHaveLength(2)
+  await expect(pending).resolves.toEqual({ results: [] })
+})
+
+test('a 429 fills the window the headers named, so no request goes before it moves on', async () => {
+  const headers = { ...rateHeaders, 'x-hubspot-ratelimit-remaining': '8' }
+  const { fetch, calls } = fakeFetch(
+    jsonResponse(200, {}, headers),
+    jsonResponse(429, fixture('errors/rate-limit-secondly.json'), { ...headers, 'retry-after': '1' }),
+    jsonResponse(200, {}, headers),
+  )
+  const http = client(fetch)
+  await http.request(list)
+  // HubSpot counts 2 of 10, yet after its 429 the next request waits the whole window, not the 1 s Retry-After.
+  const pending = http.request(list)
+  await vi.advanceTimersByTimeAsync(9999)
+  expect(calls).toHaveLength(2)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(calls).toHaveLength(3)
+  await pending
+})
+
 test('the jitter keeps attempt 0 under 500 ms, so it never overlaps the minimum of attempt 1', async () => {
   vi.spyOn(Math, 'random').mockReturnValue(0.999)
   const { fetch, calls } = fakeFetch(
@@ -152,18 +184,18 @@ test('a Retry-After that is an HTTP-date falls back to backoff', async () => {
   await expect(pending).resolves.toEqual({ results: [] })
 })
 
-test('a 429 with rate headers waits for the longer of Retry-After and the bucket refill', async () => {
+test('a 429 with rate headers waits until the rolling window frees a slot, however short the Retry-After', async () => {
   const limited = (headers: Record<string, string>) =>
     jsonResponse(429, fixture('errors/rate-limit-secondly.json'), { ...rateHeaders, ...headers })
-  // Retry-After 2 s; the bucket refills one token per second, so the retry goes out at 2 s.
+  // Retry-After 2 s, but the 429 fills the 10 s window, so the retry goes out when the window has moved on.
   const fast = fakeFetch(limited({ 'retry-after': '2' }), jsonResponse(200, { results: [] }))
   const first = client(fast.fetch).request(list)
-  await vi.advanceTimersByTimeAsync(1999)
+  await vi.advanceTimersByTimeAsync(9999)
   expect(fast.calls).toHaveLength(1)
   await vi.advanceTimersByTimeAsync(1)
   expect(fast.calls).toHaveLength(2)
   await expect(first).resolves.toEqual({ results: [] })
-  // Retry-After 1 s, but the bucket refills one token per 4 s, so the retry waits for the bucket.
+  // Retry-After 1 s, but the window of one request per 4 s frees its slot at 4 s.
   const slow = fakeFetch(
     limited({
       'retry-after': '1',
@@ -240,13 +272,13 @@ test('5xx fails after the retry cap with E_HTTP', async () => {
   expect(calls).toHaveLength(4)
 })
 
-test('the bucket follows the rate-limit headers', async () => {
+test('the bucket follows the rate-limit headers, and a full window frees a slot only a whole window later', async () => {
   const { fetch, calls } = fakeFetch(jsonResponse(200, {}, rateHeaders))
   const warn = vi.fn()
   const http = client(fetch, warn)
   await http.request(list)
   const second = http.request(list)
-  await vi.advanceTimersByTimeAsync(999)
+  await vi.advanceTimersByTimeAsync(9999)
   expect(calls).toHaveLength(1)
   await vi.advanceTimersByTimeAsync(1)
   expect(calls).toHaveLength(2)
@@ -261,19 +293,19 @@ test('a remaining count above zero lets that many requests go at once', async ()
   const pending = Array.from({ length: 4 }, () => http.request(list))
   await vi.advanceTimersByTimeAsync(0)
   expect(calls).toHaveLength(4)
-  await vi.advanceTimersByTimeAsync(999)
+  await vi.advanceTimersByTimeAsync(9999)
   expect(calls).toHaveLength(4)
   await vi.advanceTimersByTimeAsync(1)
   expect(calls).toHaveLength(5)
   await Promise.all(pending)
 })
 
-test('without headers the bucket allows 8 requests per second and warns once', async () => {
+test('without headers the bucket allows 8 requests in any second and warns once', async () => {
   const { fetch, calls } = fakeFetch()
   const warn = vi.fn()
   const http = client(fetch, warn)
   const pending = Array.from({ length: 9 }, () => http.request(list))
-  await vi.advanceTimersByTimeAsync(124)
+  await vi.advanceTimersByTimeAsync(999)
   expect(calls).toHaveLength(8)
   await vi.advanceTimersByTimeAsync(1)
   expect(calls).toHaveLength(9)
@@ -521,4 +553,80 @@ test('Retry-After is capped at 60 seconds', async () => {
   await vi.advanceTimersByTimeAsync(1)
   expect(calls).toHaveLength(2)
   await expect(pending).resolves.toEqual({ results: [] })
+})
+
+test.each([
+  ['properties', list],
+  ['groups', { type: 'group', path: 'list', params: { objectType: 'companies' } } as HttpRequest],
+  ['schemas', { type: 'object', path: 'list' } as HttpRequest],
+  ['pipelines', { type: 'pipeline', path: 'list', params: { objectType: 'deals' } } as HttpRequest],
+])('a %s list that answers with a next page stops with E_INCOMPLETE', async (_, request) => {
+  const paged = { results: [{ name: 'a' }], paging: { next: { after: 'MTA=', link: '?after=MTA=' } } }
+  const { fetch } = fakeFetch(jsonResponse(200, paged))
+  const error = await client(fetch)
+    .request(request)
+    .catch((e: unknown) => e)
+  expect(error).toBeInstanceOf(KalupError)
+  expect((error as KalupError).issues[0]).toMatchObject({ code: 'E_INCOMPLETE' })
+  expect((error as KalupError).issues[0]?.message).toContain('answered with a next page')
+})
+
+test('a list without a next page, or a single read with paging, is read as before', async () => {
+  const { fetch } = fakeFetch(
+    jsonResponse(200, { results: [], paging: { next: null } }),
+    jsonResponse(200, { results: [], paging: {} }),
+    jsonResponse(200, { name: 'soil', paging: { next: { after: '1' } } }),
+  )
+  const http = client(fetch)
+  await expect(http.request(list)).resolves.toEqual({ results: [], paging: { next: null } })
+  await expect(http.request(list)).resolves.toEqual({ results: [], paging: {} })
+  const one: HttpRequest = { type: 'property', path: 'read', params: { objectType: 'companies', name: 'soil' } }
+  await expect(http.request(one)).resolves.toMatchObject({ name: 'soil' })
+})
+
+test.each([
+  ['missing', {}],
+  ['empty', { 'x-hubspot-ratelimit-remaining': '' }],
+  ['not a count', { 'x-hubspot-ratelimit-remaining': 'many' }],
+])('a Remaining header that is %s does not read as a full window', async (_, remaining) => {
+  const headers = {
+    'x-hubspot-ratelimit-max': '10',
+    'x-hubspot-ratelimit-interval-milliseconds': '10000',
+    ...remaining,
+  }
+  const { fetch, calls } = fakeFetch(jsonResponse(200, {}, headers))
+  const warn = vi.fn()
+  const http = client(fetch, warn)
+  await http.request(list)
+  const pending = Array.from({ length: 3 }, () => http.request(list))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(calls).toHaveLength(4)
+  await Promise.all(pending)
+  // The window was named, so the fallback warning never shows.
+  expect(warn).not.toHaveBeenCalled()
+})
+
+test('a 429 counts the whole window as full from now, slots held before it included', async () => {
+  const headers = {
+    'x-hubspot-ratelimit-max': '2',
+    'x-hubspot-ratelimit-remaining': '1',
+    'x-hubspot-ratelimit-interval-milliseconds': '10000',
+  }
+  const { fetch, calls } = fakeFetch(
+    jsonResponse(200, {}, headers),
+    jsonResponse(429, fixture('errors/rate-limit-secondly.json'), { ...headers, 'retry-after': '1' }),
+    jsonResponse(200, {}, headers),
+  )
+  const http = client(fetch)
+  await http.request(list)
+  await vi.advanceTimersByTimeAsync(5000)
+  const pending = http.request(list)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(calls).toHaveLength(2)
+  // The first request's slot would free at 10 s; after the 429 at 5 s nothing goes before 15 s.
+  await vi.advanceTimersByTimeAsync(9999)
+  expect(calls).toHaveLength(2)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(calls).toHaveLength(3)
+  await pending
 })

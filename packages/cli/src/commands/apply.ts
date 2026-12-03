@@ -30,6 +30,7 @@ import {
   hasEffect,
   KalupError,
   type Loaded,
+  limitSettings,
   MILESTONE_3_WRITES,
   namesOf,
   nothingToApply,
@@ -250,6 +251,8 @@ async function approveAndRun(ctx: Context, run: Approving): Promise<Applied> {
       openJournal: (journal) => openJournal(journalAt, journal),
       observe: (http, planned, known) => observeForApply(http, planned, target.overrides ?? {}, known),
       now: () => new Date(),
+      // limits.waits in kalup.config.ts: how many rate-limit waits one step may take.
+      maxWaits: limitSettings(run.config, plan.target.name).waits,
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       ...(ctx.progress ? { progress: ctx.progress } : {}),
       ...(ctx.signal ? { signal: ctx.signal } : {}),

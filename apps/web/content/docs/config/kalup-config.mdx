@@ -61,7 +61,7 @@ A comment inside `defineConfig` is `E_NOT_DATA`. Only a comment block above the 
 | `prefix` | string | none | When set, `validate` warns (`W_PREFIX`) for every managed property whose internal name does not start with it. A warning never changes the exit code |
 | `defaultTarget` | string | none | The target `pull`, `plan` and `snapshot` use without `--target`. It must name a declared target (`E_DEFAULT_TARGET`). It never enters the IR |
 | `mode` | `'addon'` or `'takeover'` | `'addon'` | The mode of every object, unless an object or a target states its own. See [mode](#mode-addon-and-takeover) |
-| `limits` | `{ headroom }` | `{ headroom: 'warn' }` | Limit checks for every target. See [limits](#limits) |
+| `limits` | `{ headroom, waits }` | `{ headroom: 'warn', waits: 10 }` | Limit checks and rate-limit waits for every target. See [limits](#limits) |
 | `objects` | map of object name to scope | `{}` | The pull scope, below |
 | `targets` | map of target name to target | `{}` | The portals, below |
 
@@ -97,7 +97,7 @@ A target is a named portal pinned to a portal ID. Every command that reads a tar
 | `adopt` | `'hold'` or `'overwrite'` | `'hold'` | What a plan does with a unit that has no base in state and differs from the portal, as on a first adoption. `'hold'` holds it as `diverged`; `'overwrite'` writes config over it, a `risky` step labelled `overwrites-portal` that `--yes` never covers. For single units, use `plan --take config` |
 | `allowDestroy` | boolean | `false` | Whether this portal may lose things: a `destroy` tombstone, and every takeover removal. Never inherited from the project or an object |
 | `yesLimit` | integer, 0 to 1000 | `25` | The most writes, adoptions and releases one `--yes` covers. `0` turns `--yes` off |
-| `limits` | `{ headroom, records }` | the top-level `limits` | This target's limit checks and record cap. Each field it states wins over the top level. See [limits](#limits) |
+| `limits` | `{ headroom, waits, records }` | the top-level `limits` | This target's limit checks, rate-limit waits and record cap. Each field it states wins over the top level. See [limits](#limits) |
 | `mode` | `'addon'` or `'takeover'` | the object's mode | This target's mode for every object. It wins over the top level and `objects.<object>.mode` |
 | `objects` | map of object name to `{ mode }` | `{}` | This target's mode for one object, the most specific statement. The key must be under `objects` (`E_SETTING_VALUE`) |
 | `overrides` | map of address to override | `{}` | Per-target differences, below |
@@ -113,6 +113,7 @@ The key is read from the environment or from `.env` in the project directory, an
 ```ts
 limits: {
   headroom: 'block',                    // or 'warn', the default
+  waits: 20,                            // 0 to 50, default 10
   records: { cap: 25000, warnAt: 0.8 }, // under targets.<target>.limits only
 },
 ```
@@ -120,6 +121,7 @@ limits: {
 | Field | Type | Default | What it does |
 | --- | --- | --- | --- |
 | `headroom` | `'warn'` or `'block'` | `'warn'` | What `plan` does when a HubSpot limit has room for fewer creates than it plans. `'warn'` plans them all and warns `W_LIMIT_HEADROOM`; `'block'` blocks the creates past the room with reason `limit`, in address order. No room left blocks either way |
+| `waits` | integer, 0 to 50 | `10` | How many times `apply` waits out a rate limit, a lock or HubSpot's 477 for one step before it stops with `E_RATE_LIMIT` |
 | `records.cap` | positive integer | none | The record cap of the portal's subscription, which HubSpot's Limits Tracking API does not report. `plan` and `status` then count the portal's records and warn `W_RECORD_CAP` near the cap. It never blocks a configuration write. Target level only (`E_SETTING_LEVEL` at the top) |
 | `records.warnAt` | share, above 0 and at most 1 | `0.8` | The share of the cap from which `plan` and `status` warn |
 

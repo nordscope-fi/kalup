@@ -4,7 +4,7 @@ The apply would use more than half of the API calls HubSpot reports left today. 
 
 ## When
 
-After it reads the portal, `kalup apply` estimates its calls: the reads it made, plus three per step that writes (a read before it, the write, a read-back). When HubSpot reports a daily figure and the estimate is more than half of it, apply stops, so that other apps on the portal keep room. With no daily figure it warns `W_RATE_HEADERS` and goes on.
+After it reads the portal, `kalup apply` estimates its calls: the reads it made; per step that writes, a read before it, the write and every read-back poll the 60-second read-back window allows (13); per stage order write, a move and a read of the pipeline for each stage; and a margin of 10%, at least 5 calls, for waits and retries. When HubSpot reports a daily figure and the estimate is more than half of it, apply stops, so that other apps on the portal keep room. With no daily figure it warns `W_RATE_HEADERS` and goes on.
 
 ## Fix
 

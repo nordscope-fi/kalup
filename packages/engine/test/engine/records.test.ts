@@ -100,7 +100,7 @@ test('a cap of 0 or less from another host warns nothing rather than a NaN share
 })
 
 test('recordIssues warns from warnAt, says when the count is over the cap, and is quiet below', () => {
-  const settings = (cap: number, warnAt = 0.8) => ({ headroom: 'warn' as const, records: { cap, warnAt } })
+  const settings = (cap: number, warnAt = 0.8) => ({ headroom: 'warn' as const, waits: 10, records: { cap, warnAt } })
   const read = { status: 'read' as const, usage: 30_000, byObjectType: [] }
   expect(recordIssues(recordCheck(read, settings(25_000)), 'production')).toEqual([
     {
@@ -113,7 +113,7 @@ test('recordIssues warns from warnAt, says when the count is over the cap, and i
   expect(recordIssues(recordCheck(read, settings(250_000)), 'production')).toEqual([])
   expect(recordIssues(recordCheck(read, settings(32_000, 0.9)), 'production')).toMatchObject([{ code: 'W_RECORD_CAP' }])
   // Without a cap nothing is checked.
-  expect(recordCheck(read, { headroom: 'warn' })).toBeUndefined()
+  expect(recordCheck(read, { headroom: 'warn', waits: 10 })).toBeUndefined()
   expect(recordIssues(undefined, 'production')).toEqual([])
   const refused = recordCheck({ status: 'unreadable', issue: 'E_SCOPE' }, settings(25_000))
   expect(recordIssues(refused, 'production')).toEqual([

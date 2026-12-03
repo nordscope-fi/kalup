@@ -41,12 +41,15 @@ Apply records `lastApply.outcome: running`, then runs the steps one at a time: c
 - A custom object update sends every field of the schema, from a read made right before it, with the approved changes: HubSpot can set fields left out of a partial update back to older values. Custom objects are read from the schemas list, never the single read, which lags. A custom object delete archives it: HubSpot refuses while the object holds records, and Kalup never purges it.
 - An association is read from both labels lists of its pair, by the name the schema read gives, else by the type IDs state records or the create answered with: HubSpot's schema read lists a new name only minutes after the create. A label update sends both labels with the type ID of its direction. A delete is done when neither list holds the association. State records each association's two type IDs.
 - A pipeline or stage is read back with a GET of its pipeline. A stage delete is done only when that read lacks the stage: HubSpot answers 204 to a delete of any stage, one that does not exist included.
-- A 429, 423 or 477 is waited out three times, reading again before each resend. A daily 429 stops the run.
+- A 429, 423 or 477 is waited out up to `limits.waits` times per step (default 10, targets.md), reading again before each resend. A 429 without `Retry-After` waits out HubSpot's rolling window (`X-HubSpot-RateLimit-Interval-Milliseconds`, 10 seconds), and after any 429 no request goes before that window has moved on. A daily 429 stops the run.
+- A read-back that meets the daily limit, a 401, a 403 or a list HubSpot pages stops at once instead of polling for 60 seconds; the step is `unverified` or `uncertain`, and the run stops.
 - A timeout, network failure or 5xx is `uncertain` and never resent: HubSpot documents no idempotency keys. Only reading back the approved values settles it (`E_UNCERTAIN_WRITE`).
 - A value HubSpot stores differently is `W_UNVERIFIED`: state records both, and the next plan notes it instead of writing again.
 - A delete runs only once every earlier step verified. HubSpot keeps an archived property restorable in its UI for 90 days, and an archived custom object in its archive until someone purges it; a deleted pipeline, stage or association is gone for good.
 
 State is saved after each step that changes an entry, then the outcome: `done`, `partial` or `uncertain`. Each request is journaled in `.kalup/journal/portal-<id>/`, never with a key or body. SIGINT or SIGTERM stops before the next request and saves state. A second one exits at once, unless it comes within a second (npx passes one Ctrl-C on twice).
+
+Before the first write apply weighs its calls against the daily limit HubSpot reports (`E_BUDGET`): the reads it made, and per write the read before it, the write and every read-back poll the 60-second window allows (13), a move and a read per stage of a stage order change, and a margin of 10%, at least 5 calls.
 
 ## Outcomes and exit codes
 

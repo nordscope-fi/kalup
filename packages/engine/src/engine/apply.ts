@@ -83,8 +83,10 @@ import {
   stagePatch,
 } from './apply-payload.js'
 import type { ApprovalMode } from './approval.js'
+import { applyEstimate, pollDelay } from './budget.js'
 import { fieldOf, type Kind } from './derive.js'
 import { hasEffect } from './digest.js'
+import { DEFAULT_WAITS } from './limits.js'
 import { writtenAfter } from './settling.js'
 import { capturedSpec, objectOf, ownId, pipelineOf, specOf, targetFlag } from './units.js'
 
@@ -150,6 +152,8 @@ export interface ApplyDeps {
   http: WriteHttpClient
   /** Takes the portal lock, or throws E_LOCKED: acquirePortalLock. */
   lock: (portalId: number, holder: { command: string; planId?: string }) => Promise<{ release: () => void }>
+  /** How many times one step waits out a rate limit, a lock or a 477 before the run stops. Default DEFAULT_WAITS. */
+  maxWaits?: number
   now: () => Date
   /**
    * How apply reads the objects a plan touches: observeForApply, or a test's. `known` holds the type IDs state records
@@ -210,10 +214,10 @@ export interface JournalEntry {
 
 /** How long a read-back polls for the written values before the step counts as unverified or uncertain. */
 export const READ_BACK_MS = 60_000
+/** A read-back that meets one of these stops at once: no poll within the window would clear it. */
+const FINAL: ReadonlySet<string> = new Set(['E_DAILY_LIMIT', 'E_AUTH', 'E_SCOPE', 'E_INCOMPLETE'])
 /** How long a read-back waits before it tells a person watching that it is still waiting, once per step. */
 const PROGRESS_MS = 3000
-/** A rate limit, a lock or a 477 is waited out this many times per step; one more stops the run. */
-const MAX_WAITS = 3
 const LINE_MAX = 1000
 // The scope http.ts names in a 403's message.
 const SCOPE = /the scope (\S+)\./
@@ -396,7 +400,7 @@ async function underLock(request: ApplyRequest, deps: ApplyDeps): Promise<Applie
     throw new KalupError(wire.halt)
   }
   const trusted = trustSteps(plan, state, observation, request.takeover)
-  budget(plan, observation, daily)
+  budget(plan, observation, daily, deps.readBackMs ?? READ_BACK_MS)
   const typeIds = new Map<string, string>()
   const planned = namesOf(plan)
   const run: Run = Object.assign(wire, {
@@ -764,7 +768,7 @@ function madeBefore(step: PlanStep, sent: Extract<SendOutcome, { kind: 'ok' | 'u
   return Date.parse(listed) < Date.parse(answered)
 }
 
-// A rate limit, a lock or a 477: waited out MAX_WAITS times. The daily limit stops the run at once.
+// A rate limit, a lock or a 477: waited out maxWaits times (limits.waits). The daily limit stops the run at once.
 function waited(
   run: Run,
   step: PlanStep,
@@ -774,7 +778,7 @@ function waited(
   if (sent.daily) {
     return { report: report(step, 'not-run', { issue: 'E_DAILY_LIMIT' }), stop: true, issues: [dailyIssue(run)] }
   }
-  if (tries.waits === MAX_WAITS) {
+  if (tries.waits >= maxWaits(run)) {
     return { report: report(step, 'not-run', { issue: 'E_RATE_LIMIT' }), stop: true, issues: [rateIssue(run, step)] }
   }
   tries.waits += 1
@@ -832,13 +836,23 @@ async function settle(
       run.issues.push(stopIssue(run))
       return { ...unsettled(run, step, acknowledged), stop: true }
     }
+    let fatal: Issue | undefined
     // biome-ignore lint/performance/noAwaitInLoops: serial HubSpot requests: the read-back polls, one read at a time
     const seen = await find(run, step, step.action === 'delete').catch((error: unknown) => {
+      if (error instanceof KalupError && FINAL.has(error.issues[0]?.code ?? '')) {
+        ;[fatal] = error.issues
+        return undefined
+      }
       if (error instanceof Stopped || error instanceof KalupError) {
         return undefined
       }
       throw error
     })
+    // The daily limit, a refused key, a missing scope or a paged list will not clear within the window: stop polling.
+    if (fatal !== undefined) {
+      run.issues.push(fatal)
+      return { ...unsettled(run, step, acknowledged, `the read-back stopped on ${fatal.code}`), stop: true }
+    }
     if (seen && proven(step, seen, acknowledged, before)) {
       return settled(run, step, sent, seen)
     }
@@ -1041,14 +1055,14 @@ function rewritesAfter(
 
 // No evidence by the deadline, or a signal stopped the read-back. A write HubSpot acknowledged is unverified: a
 // created resource is recorded as created without a base, since HubSpot's answer named it. Any other is uncertain.
-function unsettled(run: Run, step: PlanStep, acknowledged: boolean): StepResult {
+function unsettled(run: Run, step: PlanStep, acknowledged: boolean, why?: string): StepResult {
   if (!acknowledged) {
-    return uncertain(run, step, `no read showed the approved values within ${readBackMs(run) / 1000} s`)
+    return uncertain(run, step, why ?? `no read showed the approved values within ${readBackMs(run) / 1000} s`)
   }
   const issue: Issue = {
     code: 'W_UNVERIFIED',
     message: sanitize(
-      `${step.id} ${stepTitle(step, run.names)}: HubSpot accepted it, and no read showed the result within ${readBackMs(run) / 1000} s`,
+      `${step.id} ${stepTitle(step, run.names)}: HubSpot accepted it, and ${why ?? `no read showed the result within ${readBackMs(run) / 1000} s`}`,
       TEXT_MAX,
     ),
     fix: `run ${bin} plan ${targetFlag(run.request.plan.target.name)} to compare the portal with state again`,
@@ -1923,13 +1937,11 @@ function report(step: PlanStep, outcome: StepOutcome, extra: Pick<StepReport, 'i
   return { id: step.id, address: step.address, action: step.action, outcome, ...extra, ...(reason ? { reason } : {}) }
 }
 
-// Refuses a run whose estimate, reads included, is more than half of what HubSpot reported left after the guard. Every
-// step runOrder gives counts, a custom object create's display step too, as plan's estimate counts it.
-function budget(plan: Plan, observation: ApplyObservation, daily: number | null): void {
-  const writes = runOrder(plan).filter(
-    (s) => s.action === 'create' || s.action === 'delete' || (s.changes ?? []).length > 0,
-  ).length
-  const estimate = 3 * writes + observation.reads
+// Refuses a run whose estimate, reads included, is more than half of what HubSpot reported left after the guard: the
+// read before each write, the write, every read-back poll the window allows, the stage moves and the reads between
+// them, and a margin (budget.ts).
+function budget(plan: Plan, observation: ApplyObservation, daily: number | null, readBack: number): void {
+  const estimate = applyEstimate(plan, observation.reads, readBack)
   if (daily !== null && estimate > daily / 2) {
     throw new KalupError({
       code: 'E_BUDGET',
@@ -2082,9 +2094,13 @@ function dailyIssue(run: Run): Issue {
 function rateIssue(run: Run, step: PlanStep): Issue {
   return {
     code: 'E_RATE_LIMIT',
-    message: `HubSpot asked to wait ${MAX_WAITS + 1} times for ${step.id}, so the run stopped before sending it again.`,
-    fix: `run ${bin} plan ${targetFlag(run.request.plan.target.name)} later to see what is left`,
+    message: `HubSpot asked to wait ${maxWaits(run) + 1} times for ${step.id}, so the run stopped before sending it again.`,
+    fix: `run ${bin} plan ${targetFlag(run.request.plan.target.name)} later to see what is left, or allow more waits with limits: { waits } in kalup.config.ts`,
   }
+}
+
+function maxWaits(run: Run): number {
+  return run.deps.maxWaits ?? DEFAULT_WAITS
 }
 
 function rateHeaders(): Issue {
@@ -2102,9 +2118,9 @@ function readBackMs(run: Run): number {
   return run.deps.readBackMs ?? READ_BACK_MS
 }
 
-// 250 ms, doubling, at most 8 s: a read-back reads often at first, then less.
+// 250 ms, doubling, at most 8 s: a read-back reads often at first, then less. The budget counts the same polls.
 function backoff(attempt: number): number {
-  return Math.min(250 * 2 ** attempt, 8000)
+  return pollDelay(attempt)
 }
 
 // What a step needs to exist first: its group, the custom object it is on, and for a custom object the properties its

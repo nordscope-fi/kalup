@@ -4,7 +4,7 @@ A setting in kalup.config.ts has a value it does not allow. Exit 3.
 
 ## When
 
-`mode` takes `'addon'` or `'takeover'`; `drift` and `adopt` take `'hold'` or `'overwrite'`; `yesLimit` takes an integer from 0 to 1000. Under `limits`, `headroom` takes `'warn'` or `'block'`, `records.cap` a positive integer and `records.warnAt` a share above 0 and at most 1. The fix names the nearest allowed value.
+`mode` takes `'addon'` or `'takeover'`; `drift` and `adopt` take `'hold'` or `'overwrite'`; `yesLimit` takes an integer from 0 to 1000. Under `limits`, `headroom` takes `'warn'` or `'block'`, `waits` an integer from 0 to 50, `records.cap` a positive integer and `records.warnAt` a share above 0 and at most 1. The fix names the nearest allowed value.
 
 `dir` takes a folder inside the project, relative to `kalup.config.ts`: not an absolute path, not one that leaves the project through `..`, and not the project directory itself.
 

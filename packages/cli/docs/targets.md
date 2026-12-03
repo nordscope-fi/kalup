@@ -59,12 +59,14 @@ The key goes out as `Authorization: Bearer`. `init` prints the read scopes the p
 
 ```ts
 limits: {
-  headroom: 'block',                    // or 'warn', the default
+  headroom: 'block',                 // or 'warn', the default
+  waits: 20,                         // 0 to 50, default 10
   records: { cap: 25000, warnAt: 0.8 }, // targets.<target>.limits only
 },
 ```
 
 - `headroom`: what plan does when a HubSpot limit has room for fewer creates than it plans (custom objects, properties, pipelines, association labels). `'warn'` plans them all with `W_LIMIT_HEADROOM`; `'block'` blocks the creates past the room with reason `limit`, in address order, so the same plan blocks the same creates. No room left blocks either way.
+- `waits`: how many times apply waits out a 429, 423 or 477 for one step before it stops with `E_RATE_LIMIT` (apply.md).
 - `records`: the record cap of the portal's subscription. HubSpot's Limits Tracking API reports how many records each object holds but not that cap, so the target states it. `plan` and `status` then read the count, show it per object in their JSON (`preflight.records`, `targets[].records`), and warn `W_RECORD_CAP` from `warnAt` (default 0.8). It never blocks: Kalup writes configuration, not records.
 
 ## Rebind
