@@ -18,7 +18,7 @@ npx kalup docs [<source>] [--out <file>] [--json]
 | Option | What it does | Default |
 | --- | --- | --- |
 | `<source>` | `config` for the config files, or a snapshot file, relative to the current directory | `config` |
-| `--out <file>` | Write the Markdown to this file, relative to the current directory. An older file is replaced | print it |
+| `--out <file>` | Write the Markdown to this file, relative to the current directory. What an older file holds above the line `<!-- kalup:docs -->` is kept; the rest is replaced | print it |
 | `--json` | Print one `envelope/1` document to stdout and nothing else | off |
 
 ## What it does
@@ -49,6 +49,20 @@ git diff --exit-code DATA-DICTIONARY.md
 ```
 
 The `examples/basic` project commits its `DATA-DICTIONARY.md`, and a test regenerates it byte for byte.
+
+### Keep an introduction
+
+A file written with `--out` starts with the marker line `<!-- kalup:docs -->`. Everything above that line is yours: the next run keeps it byte for byte and replaces only what follows the marker. Write an introduction, in any language and with its own heading, above the marker once:
+
+```markdown
+# About this portal
+
+What this portal holds and who maintains it.
+
+<!-- kalup:docs -->
+```
+
+An older file without the marker is replaced whole, and the new file starts with the marker. The printed page and `--json` carry no marker.
 
 ## Output
 
@@ -91,7 +105,7 @@ Describes the config files, not a portal. A field a definition omits belongs to 
 | cancelled |  | Cancelled |  |  |
 ```
 
-With `--out`, the command prints `Wrote DATA-DICTIONARY.md` instead.
+With `--out`, the command prints `Wrote DATA-DICTIONARY.md` instead, and the file starts with `<!-- kalup:docs -->` and a blank line.
 
 ### With --json
 

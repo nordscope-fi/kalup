@@ -27,9 +27,21 @@ npx --no-install kalup docs --out DATA-DICTIONARY.md
 git diff --exit-code DATA-DICTIONARY.md
 ```
 
+To keep an introduction above the generated part, write it above the marker line once:
+
+```markdown
+# About this portal
+
+What this portal holds and who maintains it.
+
+<!-- kalup:docs -->
+```
+
+The next `--out` run keeps those lines and writes the dictionary after the marker. The generated `# <project> data dictionary` heading stays: the introduction sits above it.
+
 ## Flags
 
-- `--out <file>`: write the Markdown there, relative to the current directory, replacing an older file, and print `Wrote <file>`.
+- `--out <file>`: write the Markdown there, relative to the current directory, and print `Wrote <file>`. The file starts with the marker line `<!-- kalup:docs -->`, a blank line and the Markdown. When the older file holds the marker line, everything above it is kept as written, so a hand-written introduction (in any language, with its own heading) survives every run; only what follows the first marker line is replaced. An older file without the marker is replaced whole. Printed and `--json` Markdown carry no marker.
 - `--json`: one `envelope/1` with `data: { markdown }`, or `data: { file }` with `--out`.
 
 An incomplete snapshot gives `W_INCOMPLETE`: what was not read is unknown, and the Coverage section lists it.

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, test, vi } from 'vitest'
 import { fakeFetch, fixture } from '../../../engine/test/support/testing.js'
-import type { DocsData } from '../../src/commands/docs.js'
+import { DOCS_MARKER, type DocsData } from '../../src/commands/docs.js'
 import { cli, copy, empty, parseEnvelope, project } from '../../src/commands/testing.js'
 import { edit } from './orchard.js'
 
@@ -59,11 +59,50 @@ test('--out writes the Markdown relative to the directory the command runs in, r
   const json = await cli(cwd, 'docs', '--out', 'DICTIONARY.md', '--json')
   expect(json.exitCode).toBe(0)
   expect(parseEnvelope<DocsData>(json.stdout).data).toEqual({ file: 'DICTIONARY.md' })
-  expect(readFileSync(join(cwd, 'DICTIONARY.md'), 'utf8')).toBe(golden('pull.config.md'))
+  expect(readFileSync(join(cwd, 'DICTIONARY.md'), 'utf8')).toBe(`${DOCS_MARKER}\n\n${golden('pull.config.md')}`)
   const human = await cli(cwd, 'docs', snapshotFile, '--out', 'docs/orchard.md')
   expect(human.exitCode).toBe(0)
   expect(human.stdout).toBe('Wrote docs/orchard.md\n')
-  expect(readFileSync(join(cwd, 'docs', 'orchard.md'), 'utf8')).toBe(golden('orchard.snapshot.md'))
+  expect(readFileSync(join(cwd, 'docs', 'orchard.md'), 'utf8')).toBe(
+    `${DOCS_MARKER}\n\n${golden('orchard.snapshot.md')}`,
+  )
+})
+
+test('--out keeps everything above the marker line and replaces only what follows it', async () => {
+  offline()
+  const cwd = copy('pull')
+  const intro = '# About this portal\n\nThis page describes the portal.\n\n<!-- kalup:docs -->\n'
+  writeFileSync(join(cwd, 'DICTIONARY.md'), `${intro}\n# an older dictionary\n\n<!-- kalup:docs -->\nold rows\n`)
+  const out = await cli(cwd, 'docs', '--out', 'DICTIONARY.md')
+  expect(out.exitCode).toBe(0)
+  expect(out.stdout).toBe('Wrote DICTIONARY.md\n')
+  const written = readFileSync(join(cwd, 'DICTIONARY.md'), 'utf8')
+  expect(written).toBe(`${intro}\n${golden('pull.config.md')}`)
+  // A second run gives the same bytes, so the committed file can be checked in CI.
+  expect((await cli(cwd, 'docs', '--out', 'DICTIONARY.md')).exitCode).toBe(0)
+  expect(readFileSync(join(cwd, 'DICTIONARY.md'), 'utf8')).toBe(written)
+})
+
+test('--out on a file without a marker replaces it whole and starts the new file with the marker', async () => {
+  offline()
+  const cwd = copy('pull')
+  writeFileSync(join(cwd, 'DICTIONARY.md'), '# A title\n\n<!-- kalup:start v1 -->\nan older dictionary\n')
+  expect((await cli(cwd, 'docs', '--out', 'DICTIONARY.md')).exitCode).toBe(0)
+  expect(readFileSync(join(cwd, 'DICTIONARY.md'), 'utf8')).toBe(`${DOCS_MARKER}\n\n${golden('pull.config.md')}`)
+})
+
+test('the marker line is matched with trailing whitespace or a CRLF line end, and the intro is kept as written', async () => {
+  offline()
+  const cwd = copy('pull')
+  const intro = '# Intro\r\n\r\n<!-- kalup:docs -->  \r\n'
+  writeFileSync(join(cwd, 'DICTIONARY.md'), `${intro}stale\r\n`)
+  expect((await cli(cwd, 'docs', '--out', 'DICTIONARY.md')).exitCode).toBe(0)
+  expect(readFileSync(join(cwd, 'DICTIONARY.md'), 'utf8')).toBe(`${intro}\n${golden('pull.config.md')}`)
+})
+
+test('without --out the Markdown carries no marker', async () => {
+  offline()
+  expect((await cli(project('pull'), 'docs')).stdout.includes(DOCS_MARKER)).toBe(false)
 })
 
 test('an incomplete snapshot is documented with W_INCOMPLETE, exit 0', async () => {
