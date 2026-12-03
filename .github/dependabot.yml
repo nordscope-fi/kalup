@@ -18,6 +18,10 @@ updates:
       # toolchain over deliberately, then drop this rule.
       - dependency-name: typescript
         versions: ['>=7']
+      # Ultracite 7.12's preset names the nursery rule useSortedClasses, which Biome 2.6 renamed and rejects as an
+      # unknown key, so lint fails. Hold Biome at 2.5 until the Ultracite upgrade lands, then drop this rule.
+      - dependency-name: '@biomejs/biome'
+        versions: ['>=2.6']
   - package-ecosystem: github-actions
     directory: /
     schedule:
